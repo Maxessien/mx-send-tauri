@@ -99,7 +99,7 @@ const Tab = ({
         <div className="relative w-full max-w-120">
           <input
             onChange={(e) => submitSearch({ searchQuery: e.target.value })}
-            className="w-full rounded-md bg-(--main-tertiary-light) px-3 py-2 pr-9"
+            className="w-full rounded-md focus:border-(--main-primary) focus:outline-none border-2 border-transparent bg-(--main-tertiary-light) px-3 py-2 pr-9"
             type="text"
           />
           <button className="text-md absolute top-1/2 right-2 -translate-y-1/2">

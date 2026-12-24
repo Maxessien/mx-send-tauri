@@ -90,21 +90,33 @@ export const sortFileList = ({ direction, list, sortBy }: List) => {
 };
 
 export const sortTransferred = (infos: FileTransferred[]) => {
-  const sorted: { [key: string]: MergedHistory } = {};
+  const sorted: { received: {[key: string]: MergedHistory}, sent: {[key: string]: MergedHistory} } = {received: {}, sent: {}};
+
   infos.forEach((info) => {
     const dateString = new Date(info.date).toLocaleDateString();
-    if (sorted[dateString]) {
-      sorted[dateString].files.push(info);
+    const category: "received" | "sent" = info.isReceived ? "received" : "sent"
+    if (sorted[category][dateString]) {
+      sorted[category][dateString].files.push(info);
     } else {
-      sorted[dateString] = { date: dateString, files: [info] };
+      sorted[category][dateString] = { date: dateString, files: [info] };
     }
   });
-  return sorted;
+
+  const merged: { received: MergedHistory[], sent: MergedHistory[] } = { received: [], sent: [] };
+
+  for (let info in sorted.received) {
+    merged.received.push(sorted.received[info]);
+  }
+
+  for (let info in sorted.sent) {
+    merged.sent.push(sorted.sent[info]);
+  }
+
+  return merged;
 };
 
 export const emitCancelEvent = (f: Transfer, socket: Socket | null, is_transferring = false) => {
   const {
-    current,
     file_name,
     file_path,
     file_size,
@@ -113,7 +125,7 @@ export const emitCancelEvent = (f: Transfer, socket: Socket | null, is_transferr
     last_modified,
   } = f;
   socket?.emit("progress", {
-    current,
+    current: 0,
     file_name,
     file_path,
     file_size,

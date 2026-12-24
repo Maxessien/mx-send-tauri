@@ -4,6 +4,9 @@ import { TabListItemProps } from "../../types";
 import { FILE_PREVIEW_IMAGES, formatFileSize } from "../../utils/file-utils";
 import { FaCheck } from "react-icons/fa";
 import { useSelectFile } from "../../hooks/useSelectFile";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { platform } from "@tauri-apps/plugin-os"
+import { view } from "tauri-plugin-view-api"
 
 const TabListItem = ({
   fileName,
@@ -34,9 +37,12 @@ const TabListItem = ({
             last_modified: mod,
           })
         }
-        className="flex relative w-full gap-2 sm:gap-4 justify-between items-center bg-(--main-tertiary) hover:bg-(--main-tertiary-light) transition-all duration-200 shadow-[inset_0px_0px_10px_-8px_var(--text-secondary)] px-3 py-2 rounded-md"
+        className="flex relative cursor-pointer w-full gap-2 sm:gap-4 justify-between items-center bg-(--main-tertiary) hover:bg-(--main-tertiary-light) transition-all duration-200 shadow-[inset_0px_0px_10px_-8px_var(--text-secondary)] px-3 py-2 rounded-md"
       >
-        <div className="sm:w-15 sm:min-w-15 w-8 aspect-square rounded-md overflow-hidden">
+        <div onClick={(e) => {
+          e.stopPropagation()
+          platform() === "android" ? view(filePath) : openPath(filePath)
+        }} className="sm:w-15 sm:min-w-15 w-8 aspect-square rounded-md overflow-hidden">
           <img
             className="object-cover object-center w-full h-full"
             src={previewImgUrl || FILE_PREVIEW_IMAGES?.[type]}

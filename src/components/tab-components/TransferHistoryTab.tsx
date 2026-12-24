@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { RootState } from "../../store";
-import { FileResType, MergedHistory } from "../../types";
+import { FileTransferred, MergedHistory } from "../../types";
 import {
   FILE_PREVIEW_IMAGES,
   formatFileSize,
@@ -11,41 +11,29 @@ import Button from "../reusable-components/Button";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { toast } from "react-toastify";
 import { invoke } from "@tauri-apps/api/core";
+import { platform } from "@tauri-apps/plugin-os";
+import { view } from "tauri-plugin-view-api";
 
 const TransferHistoryTab = () => {
   const { transferred } = useSelector((state: RootState) => state.allFiles);
   const [historyActiveTab, setHistoryActiveTab] = useState<"sent" | "received">(
     "received",
   );
-  const [sorted, setSorted] = useState<{
-    raw: { [key: string]: MergedHistory };
-    merged: MergedHistory[];
-  }>({ raw: sortTransferred(transferred), merged: [] });
+  const [sorted, setSorted] = useState<{ received: MergedHistory[], sent: MergedHistory[] }>(sortTransferred(transferred));
 
   useEffect(() => {
     (() => {
-      const m: MergedHistory[] = [];
-      for (let info in sorted.raw) {
-        m.push(sorted.raw[info]);
-      }
-      m.reverse();
-      setSorted((state) => ({ ...state, merged: m }));
-    })();
-  }, [sorted.raw]);
-
-  useEffect(() => {
-    (() => {
-      setSorted((state) => ({ ...state, raw: sortTransferred(transferred) }));
+      setSorted(sortTransferred(transferred));
     })();
   }, [transferred]);
 
-  const openFile = async (fileName: string, fileType: FileResType) => {
+  const openFile = async ({file_name, file_path, type, isReceived}: FileTransferred) => {
     try {
-      const path = await invoke<string>("get_transfer_path", {
-        fileName,
-        fileType: fileType.slice(0, 1).toUpperCase() + fileType.slice(1),
+      const path = !isReceived ? file_path : await invoke<string>("get_transfer_path", {
+        fileName: file_name,
+        fileType: type.slice(0, 1).toUpperCase() + type.slice(1),
       });
-      await openPath(path);
+      await (platform() === "android" ? view(path) : openPath(path));
     } catch (err) {
       console.log(err);
       toast.error("Unable to open file");
@@ -71,11 +59,8 @@ const TransferHistoryTab = () => {
       </div>
 
       <div className="space-y-2.6">
-        {sorted.merged.map(({ date, files }) => {
-          return files.filter(({ isReceived }) =>
-            historyActiveTab === "received" ? isReceived : !isReceived,
-          ).length > 0 ? (
-            <div key={date} className="space-y-2">
+        {sorted[historyActiveTab].length > 0 ? sorted[historyActiveTab].map(({ date, files }) => {
+          return <div key={date} className="space-y-2">
               <h3 className="w-full text-center font-medium text-xl">{date}</h3>
               <div className="space-y-1.5">
                 {files
@@ -104,7 +89,7 @@ const TransferHistoryTab = () => {
                         <Button
                           size="small"
                           rounded="rounded-md"
-                          attrs={{ onClick: () => openFile(file_name, type) }}
+                          attrs={{ onClick: () => openFile(f) }}
                         >
                           Open
                         </Button>
@@ -112,11 +97,8 @@ const TransferHistoryTab = () => {
                     );
                   })}
               </div>
-            </div>
-          ) : (
-            <></>
-          );
-        })}
+            </div>;
+        }) : <p className="w-full text-2xl font-semibold text-center py-3 px-2">No files { historyActiveTab === "received" ? "Received" : "Sent" }</p>}
       </div>
     </section>
   );

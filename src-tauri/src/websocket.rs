@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 use socketioxide::{
-    BroadcastError, extract::{Data, SocketRef}
+    extract::{Data, SocketRef},
+    BroadcastError,
 };
-
 
 #[derive(Serialize, Deserialize)]
 struct NewFile {
     file_id: String,
-    sender_id: String
+    sender_id: String,
 }
 
 pub fn handle_broadcast_events(res: Result<(), BroadcastError>) {
@@ -19,7 +19,6 @@ pub fn handle_broadcast_events(res: Result<(), BroadcastError>) {
         }
     }
 }
-
 
 pub async fn handle_socket(socket: SocketRef) {
     socket.on(

@@ -1,6 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use tokio::fs::create_dir_all;
 use walkdir::DirEntry;
@@ -23,8 +21,8 @@ pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
 
 pub const DOCUMENT_EXTS: &[&str] = &[
     "pdf", "doc", "docx", "txt", "rtf", "odt", "pages", "wpd", "tex", "epub", "mobi", "azw",
-    "azw3", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "js", "py", "exe", "msi",
-	"apk", "adb",
+    "azw3", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "js", "py", "exe", "msi", "apk",
+    "adb",
 ];
 
 pub fn folder_name(file_type: &FileType) -> &'static str {
@@ -48,12 +46,12 @@ pub fn get_file_type(ext: &str) -> &'static str {
     }
 }
 
-pub fn parse_file_type(ftype: FileType) -> &'static str{
+pub fn parse_file_type(ftype: FileType) -> &'static str {
     match ftype {
         FileType::Audio => "audio",
         FileType::Video => "video",
         FileType::Image => "image",
-        _ => "document"
+        _ => "document",
     }
 }
 
@@ -84,33 +82,35 @@ pub fn matches_file_type(file_type: &FileType, entry: &DirEntry) -> bool {
 }
 
 #[cfg(target_os = "android")]
-pub async fn get_save_dir(_app: &tauri::AppHandle)->Result<PathBuf, String> {
+pub async fn get_save_dir(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let path = PathBuf::from("/storage/emulated/0/MxSend");
     if path.exists() {
         return Ok(path);
     } else {
         if let Err(_) = create_dir_all(&path).await {
-            return Err("Failed to create dir".to_string())
-        }
-        else {return Ok(path)};
+            return Err("Failed to create dir".to_string());
+        } else {
+            return Ok(path);
+        };
     };
 }
 
 #[cfg(not(target_os = "android"))]
-pub async fn get_save_dir(app: &tauri::AppHandle)->Result<PathBuf, String> {
+pub async fn get_save_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let path = match app.path().home_dir() {
         Ok(buf) => buf,
-        Err(_)=> return Err("Failed to get home dir".to_string())
+        Err(_) => return Err("Failed to get home dir".to_string()),
     };
-    
+
     let full_path = path.join("MxSend");
     if path.exists() {
         return Ok(full_path);
     } else {
         if let Err(_) = create_dir_all(&full_path).await {
-            return Err("Failed to create dir".to_string())
-        }
-        else {return Ok(full_path)};
+            return Err("Failed to create dir".to_string());
+        } else {
+            return Ok(full_path);
+        };
     };
 }
 
@@ -118,7 +118,7 @@ pub fn handle_duplicate_path(path: PathBuf) -> Result<PathBuf, String> {
     if !path.exists() {
         return Ok(path);
     };
-    
+
     // Extract the file name (without extension), and the extension
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -132,11 +132,11 @@ pub fn handle_duplicate_path(path: PathBuf) -> Result<PathBuf, String> {
         };
 
         let new_path = parent.join(new_file_name);
-        
+
         if !new_path.exists() {
-            return Ok(new_path)
+            return Ok(new_path);
         };
     }
-    
+
     Err("Path couldn't be allocated".to_string())
 }

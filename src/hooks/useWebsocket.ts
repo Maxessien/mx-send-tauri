@@ -58,17 +58,20 @@ const useWebsocket = () => {
           }),
         );
       });
-      socket.on("progress", async(data: Transfer) => {
+      socket.on("progress", async (data: Transfer) => {
+        let cancelled = false
 
         if (data.is_transferring && data.is_cancelled && data.sender_id === appSessionId && role !== "sender") {
           await invoke("cancel_upload");
           emitCancelEvent(data, socket);
+          cancelled = true
         } else if (data.is_transferring && data.is_cancelled && data.sender_id !== appSessionId && role !== "sender") {
           await invoke("cancel_download");
           emitCancelEvent(data, socket);
+          cancelled = true
         }
 
-        dispatch(updateTransferProgress(data));
+        dispatch(updateTransferProgress({...data, current: cancelled ? 0 : data.current}));
       });
     }
   }, [isConnected, role]);
