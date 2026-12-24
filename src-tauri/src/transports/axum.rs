@@ -3,14 +3,11 @@ use std::{net::SocketAddr, path::PathBuf};
 use axum::{
     http::Method,
     middleware,
-    routing::{get, post},
     Router,
 };
 use axum_server::Handle;
 use futures_util::lock::Mutex;
-use serde::{Deserialize, Serialize};
 use socketioxide::{
-    extract::{Data, SocketRef},
     SocketIoBuilder,
 };
 use tauri::{AppHandle, Manager};
@@ -18,8 +15,8 @@ use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
-use crate::handler;
-use crate::websocket;
+use crate::transports::handler;
+
 
 #[derive(Clone)]
 pub struct FileInfo {
@@ -50,19 +47,6 @@ async fn get_available_listener() -> (TcpListener, String) {
     (listener, String::from("3000"))
 }
 
-#[derive(Serialize, Deserialize)]
-struct Progress {
-    current: u64,
-    total: u64,
-    file_name: String,
-    file_size: u64,
-    file_type: String,
-    file_path: String,
-    sender_id: String,
-    is_cancelled: bool,
-    is_transferring: bool,
-}
-
 pub async fn create_server(app_handle: AppHandle) -> String {
     let (listener, port) = get_available_listener().await;
     tauri::async_runtime::spawn(async move {
@@ -78,38 +62,25 @@ pub async fn create_server(app_handle: AppHandle) -> String {
             .allow_methods([Method::POST, Method::GET, Method::DELETE, Method::PATCH])
             .allow_origin(Any)
             .allow_headers(Any)
-            .expose_headers([
-                "file_name".parse().unwrap(),
-                "file_path".parse().unwrap(),
-                "file_size".parse().unwrap(),
-                "file_type".parse().unwrap(),
-            ]);
+            // .expose_headers([
+            //     "file_name".parse().unwrap(),
+            //     "file_path".parse().unwrap(),
+            //     "file_size".parse().unwrap(),
+            //     "file_type".parse().unwrap(),
+            // ])
+        ;
 
         let (layer, io) = SocketIoBuilder::new().req_path("/ws").build_layer();
-        let io_out_clone = io.clone();
-        io.ns("/", async move |s: SocketRef| {
-            let io_clone = io_out_clone.clone();
-            s.on(
-                "progress",
-                async move |_socket: SocketRef, Data(data): Data<Progress>| {
-                    websocket::handle_broadcast_events(io_clone.emit("progress", &data).await);
-                },
-            );
-            websocket::handle_socket(s).await
-        });
 
         let app = Router::new()
-            .route("/upload", post(handler::add_to_filelist))
-            .route("/download", get(handler::download_from_filelist))
-            .route("/allowedinfo", get(handler::get_allowed_list_info))
-            .route("/receiver/upload", post(handler::upload_file))
             .route_layer(middleware::from_fn_with_state(
                 app_handle.clone(),
                 handler::verify_session_id,
             ))
             .layer(layer)
             .layer(cors)
-            .with_state(app_handle);
+            .with_state(app_handle)
+            .with_state(io);
         let std_listener = listener.into_std().unwrap();
 
         axum_server::from_tcp(std_listener)

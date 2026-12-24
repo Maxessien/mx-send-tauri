@@ -1,0 +1,225 @@
+use axum_server::Handle;
+use futures_util::{lock::Mutex};
+use local_ip_address::local_ip;
+use tokio::sync::RwLock;
+use std::net::SocketAddr;
+use std::path::{PathBuf};
+use std::time::{Duration, SystemTime};
+use tauri::{Manager};
+use uuid::Uuid;
+use walkdir::WalkDir;
+
+use crate::transports::axum;
+use crate::utils::file::{self, get_file_type};
+use crate::transports::handler::{self, FileType};
+use crate::utils::helpers::*;
+
+#[tauri::command]
+pub async fn create_conn_server<'a>(
+    app_handle: tauri::AppHandle,
+    state: tauri::State<'a, Mutex<SessionId>>,
+) -> Result<CreateConnRes, String> {
+    let port = axum::create_server(app_handle).await;
+    let mut id_state = state.lock().await;
+    id_state.0 = Uuid::new_v4();
+    let ip = match local_ip() {
+        Ok(addr) => addr.to_string(),
+        Err(err) => {
+            dbg!(err);
+            return Err(String::from("No Ip address found"));
+        }
+    };
+    let res = CreateConnRes {
+        session_id: id_state.0,
+        ip_address: ip,
+        port,
+    };
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> {
+    println!("disconnect_server called");
+    let state = app.state::<Mutex<Option<Handle<SocketAddr>>>>();
+    println!("got state, awaiting lock...");
+    let mut handle = state.lock().await;
+    println!("lock acquired");
+    if let Some(h) = handle.take() {
+        println!("shutting down handle");
+        h.graceful_shutdown(Some(Duration::from_secs(1)));
+        println!("graceful shutdown triggered");
+    };
+    println!("returning from disconnect_server");
+    Ok(String::from("Shutdown successful"))
+}
+
+#[tauri::command]
+pub async fn list_files(
+    app_handle: tauri::AppHandle,
+    file_type: handler::FileType,
+    mut extra_paths: Vec<PathBuf>,
+) -> Result<Vec<FileRes>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dirs = get_dirs(&app_handle);
+        extra_paths.append(&mut dirs.into());
+        let mut files: Vec<FileRes> = Vec::new();
+        for dir in extra_paths {
+            let walker = WalkDir::new(dir);
+            let entries = walker.into_iter().filter_map(|e| e.ok()).filter(|e| {
+                let not_hidden = e
+                    .path()
+                    .to_str()
+                    .unwrap_or(".filter")
+                    .split("/")
+                    .all(|f| !f.starts_with("."));
+                return file::matches_file_type(&file_type, e) && not_hidden;
+            });
+
+            for e in entries {
+                let name = match e.file_name().to_str() {
+                    Some(s) => s.to_string(),
+                    None => "unknown".to_string(),
+                };
+                let size = match e.metadata() {
+                    Ok(meta) => meta.len(),
+                    Err(_) => 0,
+                };
+                let modified = e
+                    .metadata()
+                    .ok()
+                    .and_then(|meta| meta.created().or_else(|_| meta.modified()).ok())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+
+                files.push(FileRes {
+                    file_name: name,
+                    file_path: e.into_path(),
+                    file_size: size,
+                    last_modified: modified,
+                });
+            }
+        }
+
+        Ok(files)
+    })
+    .await
+    .unwrap()
+}
+
+#[tauri::command]
+pub async fn cancel_upload(app: tauri::AppHandle) -> Result<String, String> {
+    let state = app.state::<RwLock<CancelOngoingUpload>>();
+    let mut cancel = state.write().await;
+    *cancel = CancelOngoingUpload { val: true };
+
+    Ok("".to_string())
+}
+
+#[tauri::command]
+pub async fn cancel_download(app: tauri::AppHandle) -> Result<String, String> {
+    let state = app.state::<RwLock<CancelOngoingDownload>>();
+    let mut cancel = state.write().await;
+    *cancel = CancelOngoingDownload { val: true };
+
+    Ok("".to_string())
+}
+
+#[tauri::command]
+pub async fn list_dir(
+    app: tauri::AppHandle,
+    dir: Option<PathBuf>,
+    include_files: Option<bool>,
+) -> Result<DirList, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = match dir {
+            Some(p) => p,
+            None => get_home_dir(&app),
+        };
+        let show_file = match include_files {
+            Some(b) => b,
+            None => false,
+        };
+        let mut dir_list = DirList {
+            folders: Vec::new(),
+            files: Vec::new(),
+        };
+        let entries = WalkDir::new(path)
+            .min_depth(1)
+            .max_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let not_hidden = e
+                    .path()
+                    .to_str()
+                    .unwrap_or(".filter")
+                    .split("/")
+                    .all(|f| !f.starts_with("."));
+                if show_file {
+                    return true && not_hidden;
+                } else {
+                    return e.file_type().is_dir();
+                }
+            });
+        for e in entries {
+            if e.file_type().is_dir() {
+                let folder = FolderRes {
+                    folder_name: e.file_name().to_string_lossy().into_owned(),
+                    path: e.path().into(),
+                };
+                dir_list.folders.push(folder);
+            } else if show_file && e.file_type().is_file() {
+                let size = match e.metadata() {
+                    Ok(meta) => meta.len(),
+                    Err(_) => 0,
+                };
+                let clone = e.clone();
+
+                let ext = match clone.path().extension() {
+                    Some(str) => match str.to_str() {
+                        Some(s) => s,
+                        None => continue,
+                    },
+                    None => continue,
+                };
+                let modified = e
+                    .metadata()
+                    .ok()
+                    .and_then(|meta| meta.created().or_else(|_| meta.modified()).ok())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+
+                let file = FileResWithType {
+                    file_name: e.file_name().to_string_lossy().into_owned(),
+                    file_path: e.into_path(),
+                    file_size: size,
+                    file_type: get_file_type(ext).to_owned(),
+                    last_modified: modified,
+                };
+                dir_list.files.push(file);
+            };
+        }
+        Ok(dir_list)
+    })
+    .await
+    .map_err(|e| format!("Thread operation failed: {}", e))?
+}
+
+#[tauri::command]
+pub fn get_transfer_path(
+    file_name: String,
+    file_type: FileType,
+    app: tauri::AppHandle,
+) -> Result<PathBuf, String> {
+    let home = get_home_dir(&app).join("MxSend");
+    let path: PathBuf = match file_type {
+        FileType::Audio => home.join("audio").join(file_name),
+        FileType::Document => home.join("document").join(file_name),
+        FileType::Video => home.join("video").join(file_name),
+        FileType::Image => home.join("image").join(file_name),
+    };
+
+    if path.exists() {
+        Ok(path)
+    } else {
+        Err("Path does not exist".to_string())
+    }
+}

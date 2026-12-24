@@ -5,7 +5,8 @@ use walkdir::DirEntry;
 
 use tauri::Manager;
 
-use crate::handler::FileType;
+use crate::transports::handler::FileType;
+
 
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "aac", "ogg", "wma", "m4a", "aiff", "aif", "mid", "midi", "amr", "ape",
