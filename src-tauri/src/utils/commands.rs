@@ -1,27 +1,37 @@
 use axum_server::Handle;
-use futures_util::{lock::Mutex};
+use futures_util::lock::Mutex;
 use local_ip_address::local_ip;
-use tokio::sync::RwLock;
+use std::fs::create_dir_all;
 use std::net::SocketAddr;
-use std::path::{PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
-use tauri::{Manager};
+use tauri::Manager;
+use tokio::sync::RwLock;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::transports::axum;
-use crate::utils::file::{self, get_file_type};
-use crate::transports::handler::{self, FileType};
-use crate::utils::helpers::*;
+use crate::transports::axum::{self};
+use crate::transports::handler::FileType;
+use crate::transports::webrtc::WebRTCInterface;
+use crate::utils::file::{self, get_file_type, load_traversal_cache, save_traversal_result};
+use crate::utils::helpers::{get_dirs, get_home_dir};
+use crate::utils::models::*;
 
 #[tauri::command]
 pub async fn create_conn_server<'a>(
     app_handle: tauri::AppHandle,
     state: tauri::State<'a, Mutex<SessionId>>,
+    webrtc_state: tauri::State<'a, RwLock<Option<WebRTCInterface>>>
 ) -> Result<CreateConnRes, String> {
     let port = axum::create_server(app_handle).await;
+    let mut webrtc_write_lock = webrtc_state.write().await;
+
+    *webrtc_write_lock = WebRTCInterface::new().await.ok();
+    drop(webrtc_write_lock);
+        
     let mut id_state = state.lock().await;
     id_state.0 = Uuid::new_v4();
+    
     let ip = match local_ip() {
         Ok(addr) => addr.to_string(),
         Err(err) => {
@@ -29,6 +39,7 @@ pub async fn create_conn_server<'a>(
             return Err(String::from("No Ip address found"));
         }
     };
+    
     let res = CreateConnRes {
         session_id: id_state.0,
         ip_address: ip,
@@ -39,29 +50,38 @@ pub async fn create_conn_server<'a>(
 
 #[tauri::command]
 pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> {
-    println!("disconnect_server called");
     let state = app.state::<Mutex<Option<Handle<SocketAddr>>>>();
-    println!("got state, awaiting lock...");
     let mut handle = state.lock().await;
-    println!("lock acquired");
     if let Some(h) = handle.take() {
-        println!("shutting down handle");
         h.graceful_shutdown(Some(Duration::from_secs(1)));
-        println!("graceful shutdown triggered");
     };
-    println!("returning from disconnect_server");
     Ok(String::from("Shutdown successful"))
+}
+
+#[tauri::command]
+pub async fn get_traversal_cache(
+    app_handle: tauri::AppHandle,
+    file_type: FileType,
+) -> Result<Vec<FileRes>, String> {
+    let dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|_| String::from("Failed to get app data dir"))?
+        .join("cache");
+
+    Ok(load_traversal_cache(dir, &file_type).map_err(|_| "Failed to load cache".to_string())?)
 }
 
 #[tauri::command]
 pub async fn list_files(
     app_handle: tauri::AppHandle,
-    file_type: handler::FileType,
+    file_type: FileType,
     mut extra_paths: Vec<PathBuf>,
 ) -> Result<Vec<FileRes>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dirs = get_dirs(&app_handle);
-        extra_paths.append(&mut dirs.into());
+        extra_paths.append(&mut dirs.to_vec());
+        drop(dirs);
         let mut files: Vec<FileRes> = Vec::new();
         for dir in extra_paths {
             let walker = WalkDir::new(dir);
@@ -95,32 +115,47 @@ pub async fn list_files(
                     file_path: e.into_path(),
                     file_size: size,
                     last_modified: modified,
+                    file_type: (match file_type {
+                        FileType::Audio => "audio",
+                        FileType::Document => "document",
+                        FileType::Image => "image",
+                        FileType::Video => "video",
+                    })
+                    .to_owned(),
                 });
             }
+        }
+
+        if let Ok(dir) = app_handle.path().app_data_dir() {
+            // Implement failure handling later
+            let _ = save_traversal_result(dir.join("cache"), &file_type, &files);
         }
 
         Ok(files)
     })
     .await
-    .unwrap()
+    .map_err(|e| {
+        println!("Failed to traverse dir {}", e.to_string());
+        "Failed to traverse dir".to_string()
+    })?
 }
 
 #[tauri::command]
-pub async fn cancel_upload(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn cancel_upload(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<RwLock<CancelOngoingUpload>>();
     let mut cancel = state.write().await;
     *cancel = CancelOngoingUpload { val: true };
 
-    Ok("".to_string())
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn cancel_download(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn cancel_download(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<RwLock<CancelOngoingDownload>>();
     let mut cancel = state.write().await;
     *cancel = CancelOngoingDownload { val: true };
 
-    Ok("".to_string())
+    Ok(())
 }
 
 #[tauri::command]
@@ -187,7 +222,7 @@ pub async fn list_dir(
                     .and_then(|meta| meta.created().or_else(|_| meta.modified()).ok())
                     .unwrap_or(SystemTime::UNIX_EPOCH);
 
-                let file = FileResWithType {
+                let file = FileRes {
                     file_name: e.file_name().to_string_lossy().into_owned(),
                     file_path: e.into_path(),
                     file_size: size,
@@ -219,7 +254,19 @@ pub fn get_transfer_path(
 
     if path.exists() {
         Ok(path)
+    } else if let Err(_) = create_dir_all(path) {
+        Err("()".to_string())
     } else {
         Err("Path does not exist".to_string())
     }
 }
+
+// Reciever send file
+#[tauri::command]
+pub async fn send_file() -> Result<(), String> {
+    Ok(())
+}
+
+// Reciever recieve file
+#[tauri::command]
+pub async fn recieve_file() {}

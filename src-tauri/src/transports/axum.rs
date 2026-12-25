@@ -7,16 +7,12 @@ use axum::{
 };
 use axum_server::Handle;
 use futures_util::lock::Mutex;
-use socketioxide::{
-    SocketIoBuilder,
-};
 use tauri::{AppHandle, Manager};
 use tokio::net::TcpListener;
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
-use crate::transports::handler;
-
+use crate::transports::handler::{verify_session_id, FileType};
 
 #[derive(Clone)]
 pub struct FileInfo {
@@ -24,7 +20,7 @@ pub struct FileInfo {
     pub size: u64,
     pub id: Uuid,
     pub path: PathBuf,
-    pub file_type: handler::FileType,
+    pub file_type: FileType,
 }
 
 pub struct AllowedFileList {
@@ -70,17 +66,14 @@ pub async fn create_server(app_handle: AppHandle) -> String {
             // ])
         ;
 
-        let (layer, io) = SocketIoBuilder::new().req_path("/ws").build_layer();
-
         let app = Router::new()
             .route_layer(middleware::from_fn_with_state(
                 app_handle.clone(),
-                handler::verify_session_id,
+                verify_session_id,
             ))
-            .layer(layer)
             .layer(cors)
-            .with_state(app_handle)
-            .with_state(io);
+            .with_state(app_handle);
+
         let std_listener = listener.into_std().unwrap();
 
         axum_server::from_tcp(std_listener)

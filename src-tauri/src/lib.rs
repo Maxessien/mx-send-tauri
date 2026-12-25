@@ -8,10 +8,9 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::{
-    transports::axum::AllowedFileList,
-    utils::{
+    transports::{axum::AllowedFileList, webrtc::WebRTCInterface}, utils::{
         commands,
-        helpers::{CancelOngoingDownload, CancelOngoingUpload, SessionId},
+        models::{CancelOngoingDownload, CancelOngoingUpload, SessionId},
     },
 };
 
@@ -37,6 +36,7 @@ pub fn run() {
         .manage(Mutex::new(None::<Handle<SocketAddr>>))
         .manage(RwLock::new(CancelOngoingUpload { val: false }))
         .manage(RwLock::new(CancelOngoingDownload { val: false }))
+        .manage(RwLock::new(None::<WebRTCInterface>))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

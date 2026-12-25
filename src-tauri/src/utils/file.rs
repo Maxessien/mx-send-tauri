@@ -1,12 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File as StdFile, io::{BufReader, Error}, path::{Path, PathBuf},
+};
 
-use tokio::fs::create_dir_all;
+use tokio::{
+    fs::{File, create_dir_all}, io::{AsyncWriteExt},
+};
 use walkdir::DirEntry;
 
 use tauri::Manager;
 
-use crate::transports::handler::FileType;
-
+use crate::{transports::handler::FileType, utils::models::FileRes};
 
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "aac", "ogg", "wma", "m4a", "aiff", "aif", "mid", "midi", "amr", "ape",
@@ -115,9 +118,9 @@ pub async fn get_save_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     };
 }
 
-pub fn handle_duplicate_path(path: PathBuf) -> Result<PathBuf, String> {
+pub fn handle_duplicate_path(path: &PathBuf) -> Result<PathBuf, String> {
     if !path.exists() {
-        return Ok(path);
+        return Ok(path.clone());
     };
 
     // Extract the file name (without extension), and the extension
@@ -140,4 +143,41 @@ pub fn handle_duplicate_path(path: PathBuf) -> Result<PathBuf, String> {
     }
 
     Err("Path couldn't be allocated".to_string())
+}
+
+fn get_cache_path(file_type: &FileType) -> &'static str {
+    match file_type {
+        FileType::Audio => "audio_cache",
+        FileType::Document => "document_cache",
+        FileType::Image => "image_cache",
+        FileType::Video => "video_cache",
+    }
+}
+
+pub async fn save_traversal_result(
+    dir: PathBuf,
+    file_type: &FileType,
+    result: &[FileRes],
+) -> Result<(), Error> {
+    let file_path = dir.join(format!("{}.json", get_cache_path(file_type)));
+    let mut file = File::create(file_path).await?;
+    let json_string = serde_json::to_string(result)?;
+
+    file.write_all(json_string.as_bytes()).await?;
+    file.flush().await?;
+
+    Ok(())
+}
+
+pub fn load_traversal_cache(
+    dir: PathBuf,
+    file_type: &FileType,
+) -> Result<Vec<FileRes>, Error> {
+    let file_path = dir.join(format!("{}.json", get_cache_path(file_type)));
+    let file = StdFile::open(file_path)?;
+    let rdr = BufReader::new(file);
+
+    let file_res: Vec<FileRes> = serde_json::from_reader(rdr)?;
+
+    Ok(file_res)
 }

@@ -1,5 +1,3 @@
-import { FileRes } from "./files"
-
 export type AppTheme = "dark" | "light" | "system"
 
 export interface AppSettings {
@@ -11,9 +9,4 @@ export interface AppSettings {
     extraTraversalPaths: string[],
     firstTimeUse: boolean,
     showUpdatePopup: {version: string, show: boolean, timeChecked: number}
-}
-
-export interface FileTransferred extends Omit<FileRes, "last_modified"> {
-    date: string,
-    isReceived: boolean
 }

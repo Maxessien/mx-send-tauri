@@ -1,10 +1,8 @@
 import { Html5Qrcode } from "html5-qrcode";
 import { ChangeEvent, useEffect, useRef } from "react";
 import { HiX } from "react-icons/hi";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import { RootState } from "../../store";
-import { setConnection } from "../../store-slices/connectionSlice";
-import { ConnectionInfo } from "../../types";
 
 
 const getWidth = (width: number) => {
@@ -12,31 +10,14 @@ const getWidth = (width: number) => {
 };
 
 const QrScanner = ({ closeScanner }: { closeScanner: () => void }) => {
-  const dispatch = useDispatch();
   const { width } = useSelector((state: RootState) => state.windowSize);
 
-  const handleScanSuccess = (res: string) => {
+  const handleScanSuccess = (_: string) => {
     try {
-      const info = JSON.parse(res) as ConnectionInfo;
-      dispatch(
-        setConnection({
-          connectionInfo: info,
-          count: 1,
-          isConnected: true,
-          role: "receiver",
-        }),
-      );
+      // const info = JSON.parse(res) as ConnectionInfo;
       closeScanner();
     } catch (err) {
       console.log(err);
-      dispatch(
-        setConnection({
-          connectionInfo: { ip_address: "", port: "", session_id: "" },
-          count: 0,
-          isConnected: false,
-          role: "receiver",
-        }),
-      );
     }
   };
 

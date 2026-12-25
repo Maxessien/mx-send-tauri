@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen, UnlistenFn } from "@tauri-apps/api/event";
-import { JSX, useEffect, useState } from "react";
+import { JSX, useState } from "react";
 import {
   FaClock,
   FaCog,
@@ -10,13 +9,7 @@ import {
   FaMusic,
   FaVideo
 } from "react-icons/fa";
-import { useSelector } from "react-redux";
 import { useLocation } from "react-router";
-import { toast } from "react-toastify";
-import { useReceiver } from "../../hooks/useGetFiles";
-import useWebsocket from "../../hooks/useWebsocket";
-import { RootState } from "../../store";
-import { DirListFile, DownloadProgress, FileRes, Transfer, UploadProgress } from "../../types";
 import ActionBtns from "./ActionBtns";
 import AppHeader from "./AppHeader";
 import AppNavItem from "./AppNavItem";
@@ -40,110 +33,16 @@ const AppWrapper = ({ children }: { children: JSX.Element }) => {
 
   const [serverStarted, setServerStarted] = useState(false);
 
-  const { connectionInfo, isConnected, role } = useSelector(
-    (state: RootState) => state.connection,
-  );
-
-  const { socket } = useWebsocket();
-
   const stopServer = async () => {
     try {
       await invoke("disconnect_server");
       setShowQrCode({ active: false, codeVal: "" });
-      if (socket) socket.close()
+      // if (socket) socket.close()
       setServerStarted(false);
     } catch (err) {
       console.log(err);
     }
   };
-
-  const { pushDownload } = useReceiver();
-  const appSessionId = useSelector((state: RootState) => state.appSession);
-
-  useEffect(() => {
-    let unlistenTauri: UnlistenFn[] = [];
-    let isMounted = true;
-
-    if (isConnected) {
-      setShowQrCode({ active: false, codeVal: "" });
-      setShowScanner({ active: false, codeVal: "" });
-    }
-
-    if (isConnected && role === "receiver" && socket) {
-      socket.emit("newConnection", connectionInfo.session_id);
-      socket.on("newFile", async(data: { file_id: string; sender_id: string }) => {
-        const res = await fetch(`http://${connectionInfo.ip_address}:${connectionInfo.port}/allowedinfo?file_id=${data.file_id}`, {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${connectionInfo.session_id}`,
-            "Content-Type": "application/json",
-          }
-        })
-
-        const f: DirListFile = await res.json()
-
-        const {file_name, file_path, file_size, file_type} = f
-        
-        socket?.emit("progress", {
-          current: 0,
-          file_name,
-          file_path,
-          file_size,
-          file_type,
-          total: file_size,
-          sender_id: data.sender_id, is_cancelled: false, is_transferring: false
-        } as Transfer);
-
-        pushDownload(data.file_id, data.sender_id, {...f, type: f.file_type});
-      });
-      listen<DownloadProgress>("download_progress", (event) => {
-        const progress = event.payload;
-        socket?.emit("progress", {
-          ...progress, is_cancelled: false, is_transferring: progress.current < progress.file_size
-        } as Transfer);
-      })
-        .then((unlisten) => {
-          if (isMounted) unlistenTauri.push(unlisten);
-          else unlisten();
-        })
-        .catch(() => {
-          toast.error("Couldn't broadcast download progress");
-        });
-
-      listen<UploadProgress>("upload_progress", (event) => {
-        const { current, info } = event.payload;
-        const { file_name, file_path, file_size, type } = JSON.parse(
-          info,
-        ) as FileRes;
-        socket?.emit("progress", {
-          current,
-          file_name,
-          file_path,
-          file_size,
-          file_type: type,
-          total: file_size,
-          sender_id: appSessionId, is_cancelled: false, is_transferring: current < file_size
-        } as Transfer);
-      })
-        .then((unlisten) => {
-          if (isMounted) unlistenTauri.push(unlisten);
-          else unlisten();
-        })
-        .catch(() => {
-          toast.error("Couldn't broadcast upload progress");
-        });
-    }
-
-    if (isConnected) setShowQrCode((state) => ({ ...state, active: false }));
-
-    return () => {
-      isMounted = false;
-      socket?.off("newFile");
-      unlistenTauri.forEach((fn) => {
-        fn();
-      });
-    };
-  }, [isConnected, role, socket]);
 
   const location = useLocation();
 

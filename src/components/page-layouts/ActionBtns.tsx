@@ -1,18 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { FaExchangeAlt } from "react-icons/fa";
 import { TbDevices2 } from "react-icons/tb";
-import { useDispatch, useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "react-toastify";
-import useSendFiles from "../../hooks/useSendFiles";
-import { RootState } from "../../store";
-import { removeSelected } from "../../store-slices/allFilesSlice";
-import { setConnection } from "../../store-slices/connectionSlice";
-import { ConnectionInfo, Transfer } from "../../types";
 import Button from "../reusable-components/Button";
 import { ScannerState } from "./AppWrapper";
-import { socket } from "../../hooks/useWebsocket";
+
 
 const ActionBtns = ({
   showQrCode,
@@ -29,41 +22,11 @@ const ActionBtns = ({
   serverStarted: boolean;
   setServerStarted: () => void;
 }) => {
-  const { isConnected } = useSelector(
-    (state: RootState) => state.connection,
-  );
-  const selected = useSelector((state: RootState) => state.allFiles.selected);
-  const appSenderId = useSelector((state: RootState) => state.appSession);
   const [sending, setSending] = useState(false);
-
-  const dispatch = useDispatch();
-
-  const { pushUpload } = useSendFiles();
 
   const sendSelected = async () => {
     try {
-      setSending(true);
-      selected.forEach((s) => {
-        dispatch(removeSelected(s));
-        const {file_name, file_path, file_size, type} = s
-
-        //Emit init progress for each
-        socket?.emit("progress", {
-          current: 0,
-          file_name,
-          file_path,
-          file_size,
-          file_type: type,
-          total: file_size,
-          sender_id: appSenderId, is_cancelled: false, is_transferring: false
-        } as Transfer)
-      });
-
-      await Promise.all(
-        selected.map((file) => {
-          return pushUpload(file, file.type);
-        }),
-      );
+      
     } catch (err) {
       console.log(err);
       toast.error("Couldn't send files");
@@ -74,17 +37,9 @@ const ActionBtns = ({
 
   const startServer = async () => {
     try {
-      const info = await invoke<ConnectionInfo>("create_conn_server");
-      dispatch(
-        setConnection({
-          connectionInfo: info,
-          count: 1,
-          isConnected: false,
-          role: "sender",
-        }),
-      );
+      
       setServerStarted();
-      setQrCode({ active: true, codeVal: JSON.stringify(info) });
+      setQrCode({ active: true, codeVal: JSON.stringify(null) }); // Insert qrcode info here instead of null
     } catch (err) {
       console.log(err);
       toast.error(
@@ -112,7 +67,8 @@ const ActionBtns = ({
             <TbDevices2 size={20} />
           </Button>
         )}
-        {isConnected && (
+        {/* Use isConnected when added */}
+        {false && (
           <Button
             attrs={{ onClick: () => navigate("/transfers") }}
             usePredefinedSize={false}
@@ -126,12 +82,14 @@ const ActionBtns = ({
         )}
       </div>
       <div className="flex w-full gap-2 px-3 items-center">
-        {isConnected ? (
+        {/* Use isConnected when added */}
+        {false ? (
           <Button
             attrs={{ onClick: sendSelected, disabled: sending }}
             width="w-full"
           >
-            Send {selected.length > 0 && ` ${selected.length}`}
+            {/*Add selected length*/}
+            Send {""}
           </Button>
         ) : (
           <>
