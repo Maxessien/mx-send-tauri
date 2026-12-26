@@ -75,8 +75,13 @@ pub struct CancelOngoingDownload {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct DownloadFileReq {
-    pub file_id: String,
+pub struct MakeOfferReq {
+    pub offer: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MakeOfferRes {
+    pub answer: String,
 }
 
 #[derive(Serialize, Deserialize)]

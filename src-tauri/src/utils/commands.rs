@@ -21,17 +21,17 @@ use crate::utils::models::*;
 pub async fn create_conn_server<'a>(
     app_handle: tauri::AppHandle,
     state: tauri::State<'a, Mutex<SessionId>>,
-    webrtc_state: tauri::State<'a, RwLock<Option<WebRTCInterface>>>
+    webrtc_state: tauri::State<'a, RwLock<Option<WebRTCInterface>>>,
 ) -> Result<CreateConnRes, String> {
     let port = axum::create_server(app_handle).await;
     let mut webrtc_write_lock = webrtc_state.write().await;
 
     *webrtc_write_lock = WebRTCInterface::new().await.ok();
     drop(webrtc_write_lock);
-        
+
     let mut id_state = state.lock().await;
     id_state.0 = Uuid::new_v4();
-    
+
     let ip = match local_ip() {
         Ok(addr) => addr.to_string(),
         Err(err) => {
@@ -39,7 +39,7 @@ pub async fn create_conn_server<'a>(
             return Err(String::from("No Ip address found"));
         }
     };
-    
+
     let res = CreateConnRes {
         session_id: id_state.0,
         ip_address: ip,
@@ -50,11 +50,20 @@ pub async fn create_conn_server<'a>(
 
 #[tauri::command]
 pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> {
-    let state = app.state::<Mutex<Option<Handle<SocketAddr>>>>();
-    let mut handle = state.lock().await;
-    if let Some(h) = handle.take() {
-        h.graceful_shutdown(Some(Duration::from_secs(1)));
-    };
+    {
+        let state = app.state::<Mutex<Option<Handle<SocketAddr>>>>();
+        let mut handle = state.lock().await;
+        if let Some(h) = handle.take() {
+            h.graceful_shutdown(Some(Duration::from_secs(1)));
+        };
+    }
+
+    let state = app.state::<RwLock<Option<WebRTCInterface>>>();
+    let mut write_lock = state.write().await;
+    if let Some(webrtc_state) = write_lock.take() {
+        webrtc_state.reset().await;
+    }
+
     Ok(String::from("Shutdown successful"))
 }
 

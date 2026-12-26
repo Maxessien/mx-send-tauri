@@ -3,16 +3,16 @@ use std::{net::SocketAddr, path::PathBuf};
 use axum::{
     http::Method,
     middleware,
-    Router,
+    Router, routing::post
 };
 use axum_server::Handle;
 use futures_util::lock::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::net::TcpListener;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{CorsLayer};
 use uuid::Uuid;
 
-use crate::transports::handler::{verify_session_id, FileType};
+use crate::transports::handler::{FileType, make_offer, verify_session_id};
 
 #[derive(Clone)]
 pub struct FileInfo {
@@ -55,18 +55,11 @@ pub async fn create_server(app_handle: AppHandle) -> String {
             *val = Some(handle_clone);
         }
         let cors = CorsLayer::new()
-            .allow_methods([Method::POST, Method::GET, Method::DELETE, Method::PATCH])
-            .allow_origin(Any)
-            .allow_headers(Any)
-            // .expose_headers([
-            //     "file_name".parse().unwrap(),
-            //     "file_path".parse().unwrap(),
-            //     "file_size".parse().unwrap(),
-            //     "file_type".parse().unwrap(),
-            // ])
+            .allow_methods([Method::POST])
         ;
 
         let app = Router::new()
+            .route("/offer", post(make_offer))
             .route_layer(middleware::from_fn_with_state(
                 app_handle.clone(),
                 verify_session_id,

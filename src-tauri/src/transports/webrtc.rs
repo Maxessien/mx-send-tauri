@@ -2,17 +2,20 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use webrtc::{
-    data_channel::DataChannel, error::Error, peer_connection::{
-        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder, RTCPeerConnectionState,
+    data_channel::DataChannel,
+    error::Error,
+    peer_connection::{
+        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
+        RTCPeerConnectionState,
     },
 };
 
 use crate::utils::models::{ConnectionRole::Nil, ConnectionState};
 
 pub struct PeerConnHandler {
-    pub conn_state: Arc<RwLock<ConnectionState>>,
-    pub comm_data_channel: Arc<RwLock<Option<Arc<dyn DataChannel>>>>,
-    pub transfer_data_channels: Arc<RwLock<Vec<Arc<dyn DataChannel>>>>,
+    pub conn_state: RwLock<ConnectionState>,
+    pub comm_data_channel: RwLock<Option<Arc<dyn DataChannel>>>,
+    pub transfer_data_channels: RwLock<Vec<Arc<dyn DataChannel>>>,
 }
 
 #[async_trait]
@@ -56,28 +59,51 @@ pub struct WebRTCInterface {
 impl WebRTCInterface {
     pub async fn new() -> Result<Self, Error> {
         let handler = Arc::new(PeerConnHandler {
-            conn_state: Arc::new(RwLock::new(ConnectionState {
+            conn_state: RwLock::new(ConnectionState {
                 role: Nil,
                 is_connected: false,
-            })),
-            comm_data_channel: Arc::new(RwLock::new(None)),
-            transfer_data_channels: Arc::new(RwLock::new(vec![])),
+            }),
+            comm_data_channel: RwLock::new(None),
+            transfer_data_channels: RwLock::new(vec![]),
         });
-        
+
         let config = RTCConfigurationBuilder::new()
             .with_ice_servers(vec![])
             .build();
-        
+
         let pc = PeerConnectionBuilder::new()
             .with_configuration(config)
             .with_handler(handler.clone())
             .with_udp_addrs(vec!["0.0.0.0:0"])
             .with_tcp_addrs(vec!["0.0.0.0:0"])
-            .build().await?;
+            .build()
+            .await?;
 
         Ok(WebRTCInterface {
             handler,
             peer_conn: Box::new(pc),
         })
+    }
+
+    pub async fn reset(&self) {
+        // Reset Transfer Data Channels
+        let mut transfer_channels = self.handler.transfer_data_channels.write().await;
+        for conn in transfer_channels.iter() {
+            let _ = conn.close().await;
+        }
+        transfer_channels.clear();
+
+        // Reset Communication Data Channel
+        let mut state = self.handler.comm_data_channel.write().await;
+        if let Some(write_lock) = state.take() {
+            let _ = write_lock.close().await;
+            *state = None;
+        };
+
+        // Reset Connection State
+        let mut write_lock = self.handler.conn_state.write().await;
+        write_lock.is_connected = false;
+        write_lock.role = Nil;
+        
     }
 }
