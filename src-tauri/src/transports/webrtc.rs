@@ -1,7 +1,12 @@
 use async_trait::async_trait;
 use std::{sync::Arc, time::Duration};
-use tauri::{AppHandle, Emitter};
-use tokio::{fs::{File, remove_file}, io::AsyncWriteExt, sync::RwLock, time::Instant};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::{
+    fs::{File, remove_file},
+    io::AsyncWriteExt,
+    sync::RwLock,
+    time::Instant,
+};
 use webrtc::{
     data_channel::{DataChannel, DataChannelEvent::OnMessage},
     error::Error,
@@ -14,11 +19,13 @@ use webrtc::{
 use crate::utils::{
     commands::{cancel_transfer, pause_transfer},
     file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename},
+    helpers::run_pause_loop,
     models::{
+        CancelledTransfers,
         CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate},
         ConnectionRole::Nil,
-        ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState,
-        TransferUpdate,
+        ConnectionState, NewTransfer, PausedTransfers, Progress, TransferDataChannelInfo,
+        TransferState, TransferUpdate,
     },
 };
 
@@ -67,20 +74,29 @@ impl PeerConnectionEventHandler for PeerConnHandler {
     async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
         let label = data_channel.label().await.unwrap_or("Unkwown".to_string());
         if label.starts_with("Transfer") {
+            let cancelled_state = self.app_handle.state::<RwLock<CancelledTransfers>>();
             if let Some(transfer_info) = label.strip_prefix("Transfer")
                 && let Ok(parsed) = serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
+                && !cancelled_state.read().await.0.contains(&parsed.transfer_id)
                 && let Ok(dir) = get_save_dir(&self.app_handle).await
                 && let sanitized_name = sanitize_filename(&parsed.file_name)
                 && let file_path = dir
                     .join(get_file_type(&sanitized_name))
                     .join(&sanitized_name)
                 && let Ok(mut file) =
-                    File::create(handle_duplicate_path(&file_path).unwrap_or(file_path.clone())).await
+                    File::create(handle_duplicate_path(&file_path).unwrap_or(file_path.clone()))
+                        .await
             {
                 let mut recieved: usize = 0;
                 let mut timer = Instant::now();
 
                 while let Some(data) = data_channel.poll().await {
+                    run_pause_loop(&self.app_handle, &parsed.transfer_id).await;
+
+                    if cancelled_state.read().await.0.contains(&parsed.transfer_id) {
+                        break;
+                    }
+
                     if let OnMessage(bytes) = data
                         && let Ok(_) = file.write_all(&bytes.data).await
                     {

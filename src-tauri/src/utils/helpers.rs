@@ -1,6 +1,8 @@
-use std::{path::PathBuf};
+use std::{path::PathBuf, time::Duration};
 use tauri::Manager;
-use tokio::fs::{create_dir_all, File};
+use tokio::{fs::{File, create_dir_all}, sync::RwLock, time};
+
+use crate::utils::models::PausedTransfers;
 
 #[cfg(target_os = "android")]
 pub fn get_dirs(_app: &tauri::AppHandle) -> [PathBuf; 4] {
@@ -54,4 +56,11 @@ pub async fn get_file_path(app: &tauri::AppHandle, file: &str) -> Result<(PathBu
         was_created = true;
     }
     Ok((file_path, was_created))
+}
+
+pub async fn run_pause_loop(app: &tauri::AppHandle, tran_id: &str) {
+    let state = app.state::<RwLock<PausedTransfers>>();
+    while state.read().await.0.contains(tran_id) {
+        time::sleep(Duration::from_millis(300)).await;
+    }
 }
