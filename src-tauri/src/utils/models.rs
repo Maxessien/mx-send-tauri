@@ -21,22 +21,36 @@ pub struct FileRes {
     pub file_type: String,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Serialize, Deserialize)]
+pub struct TransferUpdate {
+    pub state: TransferState,
+    pub transfer_id: String
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum CommMessage {
+    CancelEvent(String),
+    PauseEvent(String),
+    TransferStateUpdate(TransferUpdate),
+}
+
+#[derive(Deserialize, Clone, Serialize)]
 pub enum TransferState {
     Active,
     Pending,
     Finished,
     Error,
     Paused,
+    Cancelled
 }
 
 #[derive(Serialize, Clone)]
 pub struct NewTransfer {
     pub transfer_id: String,
-    pub sender_id: String,
     pub file_name: String,
     pub file_size: u64,
     pub state: TransferState,
+    pub is_incoming: bool
 }
 
 #[derive(Serialize, Clone)]

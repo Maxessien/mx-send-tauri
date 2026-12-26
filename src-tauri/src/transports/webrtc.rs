@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use webrtc::{
-    data_channel::DataChannel,
+    data_channel::{DataChannel, DataChannelEvent::OnMessage},
     error::Error,
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
@@ -10,12 +10,15 @@ use webrtc::{
     },
 };
 
-use crate::utils::models::{ConnectionRole::Nil, ConnectionState};
+use crate::utils::models::{
+    CommMessage::{self, CancelEvent, PauseEvent, TransferStateUpdate},
+    ConnectionRole::Nil,
+    ConnectionState,
+};
 
 pub struct PeerConnHandler {
     pub conn_state: RwLock<ConnectionState>,
-    pub comm_data_channel: RwLock<Option<Arc<dyn DataChannel>>>,
-    pub transfer_data_channels: RwLock<Vec<Arc<dyn DataChannel>>>,
+    pub comm_data_channel: Option<Arc<dyn DataChannel>>,
 }
 
 #[async_trait]
@@ -35,18 +38,19 @@ impl PeerConnectionEventHandler for PeerConnHandler {
     }
     async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
         let label = data_channel.label().await.unwrap_or("Unkwown".to_string());
-        if label == "Transfer"
-            && let mut write_lock = self.transfer_data_channels.write().await
-        {
-            write_lock.push(data_channel);
-        } else if label == "Communication"
-            && let mut write_lock = self.comm_data_channel.write().await
-        {
-            // Close existing comm channel and overwrite handle with new one
-            if let Some(has_comm_channel) = write_lock.take() {
-                let _ = has_comm_channel.close().await;
+        if label == "Transfer" {
+        } else if label == "Communication" {
+            while let Some(data) = data_channel.poll().await {
+                if let OnMessage(msg) = data
+                    && let Ok(parsed) = serde_json::from_slice::<CommMessage>(&msg.data)
+                {
+                    match parsed {
+                        CancelEvent(id) => {}
+                        PauseEvent(id) => {}
+                        TransferStateUpdate(update) => {}
+                    }
+                };
             }
-            *write_lock = Some(data_channel)
         }
     }
 }
@@ -63,8 +67,7 @@ impl WebRTCInterface {
                 role: Nil,
                 is_connected: false,
             }),
-            comm_data_channel: RwLock::new(None),
-            transfer_data_channels: RwLock::new(vec![]),
+            comm_data_channel: None,
         });
 
         let config = RTCConfigurationBuilder::new()
@@ -85,25 +88,14 @@ impl WebRTCInterface {
         })
     }
 
-    pub async fn reset(&self) {
-        // Reset Transfer Data Channels
-        let mut transfer_channels = self.handler.transfer_data_channels.write().await;
-        for conn in transfer_channels.iter() {
-            let _ = conn.close().await;
-        }
-        transfer_channels.clear();
-
+    pub async fn reset(&mut self) {
         // Reset Communication Data Channel
-        let mut state = self.handler.comm_data_channel.write().await;
-        if let Some(write_lock) = state.take() {
-            let _ = write_lock.close().await;
-            *state = None;
-        };
-
-        // Reset Connection State
-        let mut write_lock = self.handler.conn_state.write().await;
-        write_lock.is_connected = false;
-        write_lock.role = Nil;
-        
+        self.handler = Arc::new(PeerConnHandler {
+            conn_state: RwLock::new(ConnectionState {
+                role: Nil,
+                is_connected: false,
+            }),
+            comm_data_channel: None,
+        });
     }
 }

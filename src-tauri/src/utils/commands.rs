@@ -5,7 +5,7 @@ use std::fs::create_dir_all;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -23,10 +23,17 @@ pub async fn create_conn_server<'a>(
     state: tauri::State<'a, Mutex<SessionId>>,
     webrtc_state: tauri::State<'a, RwLock<Option<WebRTCInterface>>>,
 ) -> Result<CreateConnRes, String> {
-    let port = axum::create_server(app_handle).await;
+    let port = axum::create_server(app_handle.clone()).await;
     let mut webrtc_write_lock = webrtc_state.write().await;
 
-    *webrtc_write_lock = WebRTCInterface::new().await.ok();
+    *webrtc_write_lock = Some(match WebRTCInterface::new().await {
+        Ok(wrtc) => wrtc,
+        Err(_) => {
+            disconnect_server(app_handle).await?;
+            return Err("Failed to create connection server".to_string());
+        }
+    });
+    
     drop(webrtc_write_lock);
 
     let mut id_state = state.lock().await;
@@ -60,7 +67,7 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
     let mut write_lock = state.write().await;
-    if let Some(webrtc_state) = write_lock.take() {
+    if let Some(mut webrtc_state) = write_lock.take() {
         webrtc_state.reset().await;
     }
 
@@ -272,10 +279,7 @@ pub fn get_transfer_path(
 
 // Reciever send file
 #[tauri::command]
-pub async fn send_file() -> Result<(), String> {
+pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String> {
+    
     Ok(())
 }
-
-// Reciever recieve file
-#[tauri::command]
-pub async fn recieve_file() {}
