@@ -60,7 +60,7 @@ pub async fn get_file_path(app: &tauri::AppHandle, file: &str) -> Result<(PathBu
 
 pub async fn run_pause_loop(app: &tauri::AppHandle, tran_id: &str) {
     let state = app.state::<RwLock<PausedTransfers>>();
-    while state.read().await.0.contains(tran_id) {
+    while state.read().await.0.get(tran_id).is_some() {
         time::sleep(Duration::from_millis(300)).await;
     }
 }

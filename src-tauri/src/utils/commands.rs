@@ -66,7 +66,7 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
     let mut write_lock = state.write().await;
-    if let Some(mut webrtc_state) = write_lock.take() {
+    if let Some(webrtc_state) = write_lock.as_mut() {
         webrtc_state.reset(app.clone()).await;
     }
 
@@ -156,17 +156,31 @@ pub async fn list_files(
 }
 
 #[tauri::command]
-pub async fn cancel_transfer(app: tauri::AppHandle, id: String) -> () {
+pub async fn cancel_transfer(app: tauri::AppHandle, id: String, is_external: bool) -> () {
     let state = app.state::<RwLock<CancelledTransfers>>();
     let mut cancel = state.write().await;
-    cancel.0.insert(id);
+    cancel.0.insert(id.clone(), is_external);
+
+    let state = app.state::<RwLock<Option<WebRTCInterface>>>();
+    if !is_external && let Some(write_lock) = state.read().await.as_ref() {
+        write_lock.handler.emit_state_update(id, TransferState::Cancelled).await;
+    }
 }
 
 #[tauri::command]
-pub async fn pause_transfer(app: tauri::AppHandle, id: String) -> () {
+pub async fn pause_transfer(app: tauri::AppHandle, id: String, is_external: bool) -> () {
     let state = app.state::<RwLock<PausedTransfers>>();
     let mut cancel = state.write().await;
-    cancel.0.insert(id);
+    if let Some(_) = cancel.0.get(&id) {
+        cancel.0.remove(&id);
+    } else {
+        cancel.0.insert(id.clone(), is_external);
+    }
+    
+    let state = app.state::<RwLock<Option<WebRTCInterface>>>();
+    if !is_external && let Some(read_lock) = state.read().await.as_ref() {
+        read_lock.handler.emit_state_update(id, TransferState::Paused).await;
+    }
 }
 
 #[tauri::command]

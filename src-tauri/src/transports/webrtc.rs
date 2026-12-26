@@ -5,7 +5,7 @@ use tokio::{
     fs::{File, remove_file},
     io::AsyncWriteExt,
     sync::RwLock,
-    time::Instant,
+    time::{self, Instant},
 };
 use webrtc::{
     data_channel::{DataChannel, DataChannelEvent::OnMessage},
@@ -24,8 +24,8 @@ use crate::utils::{
         CancelledTransfers,
         CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate},
         ConnectionRole::Nil,
-        ConnectionState, NewTransfer, PausedTransfers, Progress, TransferDataChannelInfo,
-        TransferState, TransferUpdate,
+        ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState,
+        TransferUpdate,
     },
 };
 
@@ -36,18 +36,18 @@ pub struct PeerConnHandler {
 }
 
 impl PeerConnHandler {
-    pub async fn emit_error_msg(&self, transfer_id: String) {
+    pub async fn emit_state_update(&self, transfer_id: String, new_state: TransferState) {
         let _ = self.app_handle.emit(
             "transferUpdate",
             TransferUpdate {
-                state: TransferState::Error,
+                state: new_state.clone(),
                 transfer_id: transfer_id.clone(),
             },
         );
 
         if let Some(channel) = &self.comm_data_channel
             && let Ok(parsed) = serde_json::to_string(&TransferUpdate {
-                state: TransferState::Error,
+                state: new_state,
                 transfer_id: transfer_id,
             })
         {
@@ -77,7 +77,7 @@ impl PeerConnectionEventHandler for PeerConnHandler {
             let cancelled_state = self.app_handle.state::<RwLock<CancelledTransfers>>();
             if let Some(transfer_info) = label.strip_prefix("Transfer")
                 && let Ok(parsed) = serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
-                && !cancelled_state.read().await.0.contains(&parsed.transfer_id)
+                && cancelled_state.read().await.0.get(&parsed.transfer_id).is_none()
                 && let Ok(dir) = get_save_dir(&self.app_handle).await
                 && let sanitized_name = sanitize_filename(&parsed.file_name)
                 && let file_path = dir
@@ -90,40 +90,49 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                 let mut recieved: usize = 0;
                 let mut timer = Instant::now();
 
-                while let Some(data) = data_channel.poll().await {
-                    run_pause_loop(&self.app_handle, &parsed.transfer_id).await;
+                let mut file_download = async || {
+                    while let Some(data) = data_channel.poll().await {
+                        run_pause_loop(&self.app_handle, &parsed.transfer_id).await;
 
-                    if cancelled_state.read().await.0.contains(&parsed.transfer_id) {
-                        break;
+                        if let OnMessage(bytes) = data
+                            && let Ok(_) = file.write_all(&bytes.data).await
+                        {
+                            recieved += bytes.data.len();
+                            if timer.elapsed() > Duration::from_millis(700) {
+                                let _ = self.app_handle.emit(
+                                    "progress",
+                                    Progress {
+                                        curr: recieved,
+                                        id: parsed.transfer_id.clone(),
+                                        total: parsed.file_size,
+                                    },
+                                );
+                                timer = Instant::now();
+                            }
+                        };
                     }
+                };
 
-                    if let OnMessage(bytes) = data
-                        && let Ok(_) = file.write_all(&bytes.data).await
-                    {
-                        recieved += bytes.data.len();
-                        if timer.elapsed() > Duration::from_millis(700) {
-                            let _ = self.app_handle.emit(
-                                "progress",
-                                Progress {
-                                    curr: recieved,
-                                    id: parsed.transfer_id.clone(),
-                                    total: parsed.file_size,
-                                },
-                            );
-                            timer = Instant::now();
-                        }
-                    };
-                }
+                tokio::select! {
+                    _ = (async || {
+                            while let None = cancelled_state.read().await.0.get(&parsed.transfer_id) {
+                                time::sleep(Duration::from_millis(200)).await;
+                            }
+                        })() => {},
+                    _ = file_download() => {}
+                };
 
                 // Delete partial file writes
                 if recieved < parsed.file_size {
                     let _ = remove_file(file_path).await;
-                    self.emit_error_msg(parsed.transfer_id).await;
+                    self.emit_state_update(parsed.transfer_id, TransferState::Error
+                    ).await;
                     return ();
                 }
 
                 if let Err(_) = file.flush().await {
-                    self.emit_error_msg(parsed.transfer_id).await;
+                    self.emit_state_update(parsed.transfer_id, TransferState::Error
+                    ).await;
                 };
             } else {
                 // Close data channel if necessary parameters cannot be processed
@@ -136,10 +145,10 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                 {
                     match parsed {
                         CancelEvent(id) => {
-                            cancel_transfer(self.app_handle.clone(), id).await;
+                            cancel_transfer(self.app_handle.clone(), id, true).await;
                         }
                         // Pause logic not yet implemented
-                        PauseEvent(id) => pause_transfer(self.app_handle.clone(), id).await,
+                        PauseEvent(id) => pause_transfer(self.app_handle.clone(), id, true).await,
                         TransferStateUpdate(update) => {
                             let _ = self.app_handle.emit("transferUpdate", update);
                         }

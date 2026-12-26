@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::PathBuf, time::SystemTime};
+use std::{collections::{HashMap}, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -146,19 +146,19 @@ pub struct ConnectionState {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct PausedTransfers(pub HashSet<String>);
+pub struct PausedTransfers(pub HashMap<String, bool>);
 
 #[derive(Serialize, Deserialize)]
-pub struct CancelledTransfers(pub HashSet<String>);
+pub struct CancelledTransfers(pub HashMap<String, bool>);
 
 impl PausedTransfers {
     pub fn new()-> Self {
-        PausedTransfers(HashSet::new())
+        PausedTransfers(HashMap::new())
     }
 }
 
 impl CancelledTransfers {
     pub fn new()-> Self {
-        CancelledTransfers(HashSet::new())
+        CancelledTransfers(HashMap::new())
     }
 }
