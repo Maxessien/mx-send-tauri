@@ -1,6 +1,7 @@
 use async_trait::async_trait;
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::{sync::Arc, time::Duration};
+use tauri::{AppHandle, Emitter};
+use tokio::{fs::{File, remove_file}, io::AsyncWriteExt, sync::RwLock, time::Instant};
 use webrtc::{
     data_channel::{DataChannel, DataChannelEvent::OnMessage},
     error::Error,
@@ -10,15 +11,42 @@ use webrtc::{
     },
 };
 
-use crate::utils::models::{
-    CommMessage::{self, CancelEvent, PauseEvent, TransferStateUpdate},
-    ConnectionRole::Nil,
-    ConnectionState,
+use crate::utils::{
+    commands::{cancel_transfer, pause_transfer},
+    file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename},
+    models::{
+        CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate},
+        ConnectionRole::Nil,
+        ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState,
+        TransferUpdate,
+    },
 };
 
 pub struct PeerConnHandler {
     pub conn_state: RwLock<ConnectionState>,
+    pub app_handle: AppHandle,
     pub comm_data_channel: Option<Arc<dyn DataChannel>>,
+}
+
+impl PeerConnHandler {
+    pub async fn emit_error_msg(&self, transfer_id: String) {
+        let _ = self.app_handle.emit(
+            "transferUpdate",
+            TransferUpdate {
+                state: TransferState::Error,
+                transfer_id: transfer_id.clone(),
+            },
+        );
+
+        if let Some(channel) = &self.comm_data_channel
+            && let Ok(parsed) = serde_json::to_string(&TransferUpdate {
+                state: TransferState::Error,
+                transfer_id: transfer_id,
+            })
+        {
+            let _ = channel.send_text(&parsed).await;
+        };
+    }
 }
 
 #[async_trait]
@@ -38,16 +66,76 @@ impl PeerConnectionEventHandler for PeerConnHandler {
     }
     async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
         let label = data_channel.label().await.unwrap_or("Unkwown".to_string());
-        if label == "Transfer" {
+        if label.starts_with("Transfer") {
+            if let Some(transfer_info) = label.strip_prefix("Transfer")
+                && let Ok(parsed) = serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
+                && let Ok(dir) = get_save_dir(&self.app_handle).await
+                && let sanitized_name = sanitize_filename(&parsed.file_name)
+                && let file_path = dir
+                    .join(get_file_type(&sanitized_name))
+                    .join(&sanitized_name)
+                && let Ok(mut file) =
+                    File::create(handle_duplicate_path(&file_path).unwrap_or(file_path.clone())).await
+            {
+                let mut recieved: usize = 0;
+                let mut timer = Instant::now();
+
+                while let Some(data) = data_channel.poll().await {
+                    if let OnMessage(bytes) = data
+                        && let Ok(_) = file.write_all(&bytes.data).await
+                    {
+                        recieved += bytes.data.len();
+                        if timer.elapsed() > Duration::from_millis(700) {
+                            let _ = self.app_handle.emit(
+                                "progress",
+                                Progress {
+                                    curr: recieved,
+                                    id: parsed.transfer_id.clone(),
+                                    total: parsed.file_size,
+                                },
+                            );
+                            timer = Instant::now();
+                        }
+                    };
+                }
+
+                // Delete partial file writes
+                if recieved < parsed.file_size {
+                    let _ = remove_file(file_path).await;
+                    self.emit_error_msg(parsed.transfer_id).await;
+                    return ();
+                }
+
+                if let Err(_) = file.flush().await {
+                    self.emit_error_msg(parsed.transfer_id).await;
+                };
+            } else {
+                // Close data channel if necessary parameters cannot be processed
+                let _ = data_channel.close().await;
+            }
         } else if label == "Communication" {
             while let Some(data) = data_channel.poll().await {
                 if let OnMessage(msg) = data
                     && let Ok(parsed) = serde_json::from_slice::<CommMessage>(&msg.data)
                 {
                     match parsed {
-                        CancelEvent(id) => {}
-                        PauseEvent(id) => {}
-                        TransferStateUpdate(update) => {}
+                        CancelEvent(id) => {
+                            cancel_transfer(self.app_handle.clone(), id).await;
+                        }
+                        // Pause logic not yet implemented
+                        PauseEvent(id) => pause_transfer(self.app_handle.clone(), id).await,
+                        TransferStateUpdate(update) => {
+                            let _ = self.app_handle.emit("transferUpdate", update);
+                        }
+                        NewTransferMsg(transfer) => {
+                            let _ = self.app_handle.emit(
+                                "newTransfer",
+                                NewTransfer {
+                                    is_incoming: true,
+                                    ..transfer
+                                },
+                            );
+                        }
                     }
                 };
             }
@@ -61,13 +149,14 @@ pub struct WebRTCInterface {
 }
 
 impl WebRTCInterface {
-    pub async fn new() -> Result<Self, Error> {
+    pub async fn new(app_handle: AppHandle) -> Result<Self, Error> {
         let handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {
                 role: Nil,
                 is_connected: false,
             }),
             comm_data_channel: None,
+            app_handle,
         });
 
         let config = RTCConfigurationBuilder::new()
@@ -88,7 +177,7 @@ impl WebRTCInterface {
         })
     }
 
-    pub async fn reset(&mut self) {
+    pub async fn reset(&mut self, app_handle: AppHandle) {
         // Reset Communication Data Channel
         self.handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {
@@ -96,6 +185,7 @@ impl WebRTCInterface {
                 is_connected: false,
             }),
             comm_data_channel: None,
+            app_handle,
         });
     }
 }

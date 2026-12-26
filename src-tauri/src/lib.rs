@@ -3,14 +3,13 @@ pub mod utils;
 
 use axum_server::Handle;
 use futures_util::lock::Mutex;
-use std::net::SocketAddr;
+use std::{net::SocketAddr};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::{
-    transports::{axum::AllowedFileList, webrtc::WebRTCInterface}, utils::{
-        commands,
-        models::{CancelOngoingDownload, CancelOngoingUpload, SessionId},
+    transports::webrtc::WebRTCInterface, utils::{
+        commands, models::{AllowedFileList, CancelledTransfers, PausedTransfers, SessionId},
     },
 };
 
@@ -27,15 +26,14 @@ pub fn run() {
             commands::disconnect_server,
             commands::list_files,
             commands::list_dir,
-            commands::cancel_upload,
-            commands::cancel_download,
-            commands::get_transfer_path
+            commands::get_transfer_path,
+            commands::cancel_transfer
         ])
         .manage(Mutex::new(AllowedFileList { list: Vec::new() }))
         .manage(Mutex::new(SessionId(Uuid::new_v4())))
         .manage(Mutex::new(None::<Handle<SocketAddr>>))
-        .manage(RwLock::new(CancelOngoingUpload { val: false }))
-        .manage(RwLock::new(CancelOngoingDownload { val: false }))
+        .manage(RwLock::new(PausedTransfers::new()))
+        .manage(RwLock::new(CancelledTransfers::new()))
         .manage(RwLock::new(None::<WebRTCInterface>))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

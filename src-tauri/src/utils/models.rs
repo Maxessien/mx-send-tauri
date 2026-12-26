@@ -1,9 +1,22 @@
-use std::{path::PathBuf, time::SystemTime};
+use std::{collections::HashSet, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub struct SessionId(pub Uuid);
+
+#[derive(Deserialize, Serialize, Clone)]
+pub enum FileType {
+    Audio,
+    Video,
+    Document,
+    Image,
+}
+
+#[derive(Deserialize)]
+pub struct WsSessionQuery {
+    pub session: String,
+}
 
 #[derive(Serialize)]
 pub struct CreateConnRes {
@@ -21,7 +34,20 @@ pub struct FileRes {
     pub file_type: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+    pub id: Uuid,
+    pub path: PathBuf,
+    pub file_type: FileType,
+}
+
+pub struct AllowedFileList {
+    pub list: Vec<FileInfo>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct TransferUpdate {
     pub state: TransferState,
     pub transfer_id: String
@@ -32,6 +58,7 @@ pub enum CommMessage {
     CancelEvent(String),
     PauseEvent(String),
     TransferStateUpdate(TransferUpdate),
+    NewTransferMsg(NewTransfer),
 }
 
 #[derive(Deserialize, Clone, Serialize)]
@@ -44,13 +71,20 @@ pub enum TransferState {
     Cancelled
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct NewTransfer {
     pub transfer_id: String,
     pub file_name: String,
     pub file_size: u64,
     pub state: TransferState,
     pub is_incoming: bool
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct TransferDataChannelInfo {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub file_size: usize,
 }
 
 #[derive(Serialize, Clone)]
@@ -109,4 +143,22 @@ pub enum ConnectionRole {
 pub struct ConnectionState {
     pub role: ConnectionRole,
     pub is_connected: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PausedTransfers(pub HashSet<String>);
+
+#[derive(Serialize, Deserialize)]
+pub struct CancelledTransfers(pub HashSet<String>);
+
+impl PausedTransfers {
+    pub fn new()-> Self {
+        PausedTransfers(HashSet::new())
+    }
+}
+
+impl CancelledTransfers {
+    pub fn new()-> Self {
+        CancelledTransfers(HashSet::new())
+    }
 }

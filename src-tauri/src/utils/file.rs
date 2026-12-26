@@ -1,15 +1,19 @@
 use std::{
-    fs::File as StdFile, io::{BufReader, Error}, path::{Path, PathBuf},
+    ffi::OsString,
+    fs::File as StdFile,
+    io::{BufReader, Error},
+    path::{Path, PathBuf},
 };
 
 use tokio::{
-    fs::{File, create_dir_all}, io::{AsyncWriteExt},
+    fs::{File, create_dir_all},
+    io::AsyncWriteExt,
 };
 use walkdir::DirEntry;
 
 use tauri::Manager;
 
-use crate::{transports::handler::FileType, utils::models::FileRes};
+use crate::utils::models::{FileRes, FileType};
 
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "aac", "ogg", "wma", "m4a", "aiff", "aif", "mid", "midi", "amr", "ape",
@@ -38,12 +42,18 @@ pub fn folder_name(file_type: &FileType) -> &'static str {
     }
 }
 
-pub fn get_file_type(ext: &str) -> &'static str {
-    if IMAGE_EXTS.contains(&ext) {
+pub fn get_file_type(file_or_ext: &str) -> &'static str {
+    let extension = Path::new(file_or_ext)
+        .extension()
+        .unwrap_or(&OsString::from(file_or_ext))
+        .to_string_lossy()
+        .to_string();
+    
+    if IMAGE_EXTS.contains(&extension.as_str()) {
         "image"
-    } else if VIDEO_EXTS.contains(&ext) {
+    } else if VIDEO_EXTS.contains(&extension.as_str()) {
         "video"
-    } else if AUDIO_EXTS.contains(&ext) {
+    } else if AUDIO_EXTS.contains(&extension.as_str()) {
         "audio"
     } else {
         "document"
@@ -169,10 +179,7 @@ pub async fn save_traversal_result(
     Ok(())
 }
 
-pub fn load_traversal_cache(
-    dir: PathBuf,
-    file_type: &FileType,
-) -> Result<Vec<FileRes>, Error> {
+pub fn load_traversal_cache(dir: PathBuf, file_type: &FileType) -> Result<Vec<FileRes>, Error> {
     let file_path = dir.join(format!("{}.json", get_cache_path(file_type)));
     let file = StdFile::open(file_path)?;
     let rdr = BufReader::new(file);
@@ -180,4 +187,84 @@ pub fn load_traversal_cache(
     let file_res: Vec<FileRes> = serde_json::from_reader(rdr)?;
 
     Ok(file_res)
+}
+
+pub fn sanitize_filename(input: &str) -> String {
+    // 1. Extract only the final file component to block path traversal (e.g., "../../etc/passwd")
+    // Replace backslashes first so Windows paths are also stripped on Unix systems
+    let normalized = input.replace('\\', "/");
+    let raw_name = Path::new(&normalized)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+
+    // 2. Split into stem and extension
+    let path = Path::new(raw_name);
+    let raw_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let raw_ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+    // 3. Helper to strip illegal filesystem & control characters
+    let clean_part = |s: &str| -> String {
+        s.chars()
+            .filter(|&c| {
+                !c.is_control()
+                    && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            })
+            .collect::<String>()
+            .trim_matches(|c| c == '.' || c == ' ')
+            .to_string()
+    };
+
+    let mut stem = clean_part(raw_stem);
+    let ext = clean_part(raw_ext);
+
+    // 4. Fallback if the filename was completely wiped out (e.g., "..." or "\0\0")
+    if stem.is_empty() {
+        stem = "unnamed_file".to_string();
+    }
+
+    // 5. Block Windows reserved device names (CON, PRN, NUL, COM1-9, LPT1-9)
+    let upper = stem.to_uppercase();
+    let is_windows_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_windows_reserved {
+        stem = format!("_{}", stem);
+    }
+
+    // 6. Enforce safe length limits (max 255 bytes total for ext4/NTFS/APFS)
+    let max_stem_len = if ext.is_empty() {
+        200
+    } else {
+        200usize.saturating_sub(ext.len() + 1)
+    };
+    let safe_stem: String = stem.chars().take(max_stem_len).collect();
+
+    if ext.is_empty() {
+        safe_stem
+    } else {
+        format!("{}.{}", safe_stem, ext)
+    }
 }

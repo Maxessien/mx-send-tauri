@@ -11,7 +11,6 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::transports::axum::{self};
-use crate::transports::handler::FileType;
 use crate::transports::webrtc::WebRTCInterface;
 use crate::utils::file::{self, get_file_type, load_traversal_cache, save_traversal_result};
 use crate::utils::helpers::{get_dirs, get_home_dir};
@@ -26,7 +25,7 @@ pub async fn create_conn_server<'a>(
     let port = axum::create_server(app_handle.clone()).await;
     let mut webrtc_write_lock = webrtc_state.write().await;
 
-    *webrtc_write_lock = Some(match WebRTCInterface::new().await {
+    *webrtc_write_lock = Some(match WebRTCInterface::new(app_handle.clone()).await {
         Ok(wrtc) => wrtc,
         Err(_) => {
             disconnect_server(app_handle).await?;
@@ -68,7 +67,7 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
     let mut write_lock = state.write().await;
     if let Some(mut webrtc_state) = write_lock.take() {
-        webrtc_state.reset().await;
+        webrtc_state.reset(app.clone()).await;
     }
 
     Ok(String::from("Shutdown successful"))
@@ -157,21 +156,17 @@ pub async fn list_files(
 }
 
 #[tauri::command]
-pub async fn cancel_upload(app: tauri::AppHandle) -> Result<(), String> {
-    let state = app.state::<RwLock<CancelOngoingUpload>>();
+pub async fn cancel_transfer(app: tauri::AppHandle, id: String) -> () {
+    let state = app.state::<RwLock<CancelledTransfers>>();
     let mut cancel = state.write().await;
-    *cancel = CancelOngoingUpload { val: true };
-
-    Ok(())
+    cancel.0.insert(id);
 }
 
 #[tauri::command]
-pub async fn cancel_download(app: tauri::AppHandle) -> Result<(), String> {
-    let state = app.state::<RwLock<CancelOngoingDownload>>();
+pub async fn pause_transfer(app: tauri::AppHandle, id: String) -> () {
+    let state = app.state::<RwLock<PausedTransfers>>();
     let mut cancel = state.write().await;
-    *cancel = CancelOngoingDownload { val: true };
-
-    Ok(())
+    cancel.0.insert(id);
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr};
 
 use axum::{
     http::Method,
@@ -10,22 +10,8 @@ use futures_util::lock::Mutex;
 use tauri::{AppHandle, Manager};
 use tokio::net::TcpListener;
 use tower_http::cors::{CorsLayer};
-use uuid::Uuid;
 
-use crate::transports::handler::{FileType, make_offer, verify_session_id};
-
-#[derive(Clone)]
-pub struct FileInfo {
-    pub name: String,
-    pub size: u64,
-    pub id: Uuid,
-    pub path: PathBuf,
-    pub file_type: FileType,
-}
-
-pub struct AllowedFileList {
-    pub list: Vec<FileInfo>,
-}
+use crate::transports::handler::{make_offer, verify_session_id};
 
 const PORTS: [&str; 5] = ["5055", "5000", "2130", "1254", "3030"];
 

@@ -7,7 +7,6 @@ use axum::{
     response::IntoResponse,
 };
 use futures_util::lock::Mutex;
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tokio::sync::RwLock;
 use webrtc::peer_connection::RTCSessionDescription;
@@ -18,19 +17,6 @@ use crate::{
 };
 
 type HttpRequest = axum::http::Request<Body>;
-
-#[derive(Deserialize, Serialize, Clone)]
-pub enum FileType {
-    Audio,
-    Video,
-    Document,
-    Image,
-}
-
-#[derive(Deserialize)]
-pub struct WsSessionQuery {
-    pub session: String,
-}
 
 pub async fn verify_session_id(
     State(app): State<AppHandle>,
