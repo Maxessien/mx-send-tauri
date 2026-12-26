@@ -32,7 +32,7 @@ use crate::utils::{
 pub struct PeerConnHandler {
     pub conn_state: RwLock<ConnectionState>,
     pub app_handle: AppHandle,
-    pub comm_data_channel: Option<Arc<dyn DataChannel>>,
+    pub comm_data_channel: RwLock<Option<Arc<dyn DataChannel>>>,
 }
 
 impl PeerConnHandler {
@@ -45,7 +45,7 @@ impl PeerConnHandler {
             },
         );
 
-        if let Some(channel) = &self.comm_data_channel
+        if let Some(channel) = &self.comm_data_channel.read().await.as_ref()
             && let Ok(parsed) = serde_json::to_string(&TransferUpdate {
                 state: new_state,
                 transfer_id: transfer_id,
@@ -77,7 +77,12 @@ impl PeerConnectionEventHandler for PeerConnHandler {
             let cancelled_state = self.app_handle.state::<RwLock<CancelledTransfers>>();
             if let Some(transfer_info) = label.strip_prefix("Transfer")
                 && let Ok(parsed) = serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
-                && cancelled_state.read().await.0.get(&parsed.transfer_id).is_none()
+                && cancelled_state
+                    .read()
+                    .await
+                    .0
+                    .get(&parsed.transfer_id)
+                    .is_none()
                 && let Ok(dir) = get_save_dir(&self.app_handle).await
                 && let sanitized_name = sanitize_filename(&parsed.file_name)
                 && let file_path = dir
@@ -125,20 +130,25 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                 // Delete partial file writes
                 if recieved < parsed.file_size {
                     let _ = remove_file(file_path).await;
-                    self.emit_state_update(parsed.transfer_id, TransferState::Error
-                    ).await;
+                    self.emit_state_update(parsed.transfer_id, TransferState::Error)
+                        .await;
                     return ();
                 }
 
                 if let Err(_) = file.flush().await {
-                    self.emit_state_update(parsed.transfer_id, TransferState::Error
-                    ).await;
+                    self.emit_state_update(parsed.transfer_id, TransferState::Error)
+                        .await;
                 };
             } else {
                 // Close data channel if necessary parameters cannot be processed
                 let _ = data_channel.close().await;
             }
         } else if label == "Communication" {
+            let mut write_lock = self.comm_data_channel.write().await;
+            *write_lock = Some(data_channel.clone());
+
+            drop(write_lock);
+            
             while let Some(data) = data_channel.poll().await {
                 if let OnMessage(msg) = data
                     && let Ok(parsed) = serde_json::from_slice::<CommMessage>(&msg.data)
@@ -180,7 +190,7 @@ impl WebRTCInterface {
                 role: Nil,
                 is_connected: false,
             }),
-            comm_data_channel: None,
+            comm_data_channel: RwLock::new(None),
             app_handle,
         });
 
@@ -209,7 +219,7 @@ impl WebRTCInterface {
                 role: Nil,
                 is_connected: false,
             }),
-            comm_data_channel: None,
+            comm_data_channel: RwLock::new(None),
             app_handle,
         });
     }

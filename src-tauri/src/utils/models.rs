@@ -132,14 +132,14 @@ pub struct MakeOfferRes {
     pub answer: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub enum ConnectionRole {
     Sender,
     Reciever,
     Nil
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ConnectionState {
     pub role: ConnectionRole,
     pub is_connected: bool,
