@@ -8,24 +8,15 @@ use tokio::{
     time::{self, Instant},
 };
 use webrtc::{
-    data_channel::{DataChannel, DataChannelEvent::OnMessage},
-    error::Error,
-    peer_connection::{
+    data_channel::{DataChannel, DataChannelEvent::OnMessage}, error::Error, peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
         RTCPeerConnectionState,
     },
 };
 
 use crate::utils::{
-    commands::{cancel_transfer, pause_transfer},
-    file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename},
-    helpers::run_pause_loop,
-    models::{
-        CancelledTransfers,
-        CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate},
-        ConnectionRole::Nil,
-        ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState,
-        TransferUpdate,
+    commands::{cancel_transfer, pause_transfer}, file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename}, helpers::run_pause_loop, models::{
+        CancelledTransfers, CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate}, ConnectionRole::{self, Nil}, ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState, TransferUpdate,
     },
 };
 
@@ -53,6 +44,38 @@ impl PeerConnHandler {
         {
             let _ = channel.send_text(&parsed).await;
         };
+    }
+    
+    pub async fn poll_comm_channel(&self, data_channel: Arc<dyn DataChannel>) {
+        let app_handle = self.app_handle.clone();
+        
+        tokio::task::spawn(async move {
+            while let Some(data) = data_channel.poll().await {
+                if let OnMessage(msg) = data
+                    && let Ok(parsed) = serde_json::from_slice::<CommMessage>(&msg.data)
+                {
+                    match parsed {
+                        CancelEvent(id) => {
+                            cancel_transfer(app_handle.clone(), id, true).await;
+                        }
+                        // Pause logic not yet implemented
+                        PauseEvent(id) => pause_transfer(app_handle.clone(), id, true).await,
+                        TransferStateUpdate(update) => {
+                            let _ = app_handle.emit("transferUpdate", update);
+                        }
+                        NewTransferMsg(transfer) => {
+                            let _ = app_handle.emit(
+                                "newTransfer",
+                                NewTransfer {
+                                    is_incoming: true,
+                                    ..transfer
+                                },
+                            );
+                        }
+                    }
+                };
+            }
+        });
     }
 }
 
@@ -149,31 +172,7 @@ impl PeerConnectionEventHandler for PeerConnHandler {
 
             drop(write_lock);
             
-            while let Some(data) = data_channel.poll().await {
-                if let OnMessage(msg) = data
-                    && let Ok(parsed) = serde_json::from_slice::<CommMessage>(&msg.data)
-                {
-                    match parsed {
-                        CancelEvent(id) => {
-                            cancel_transfer(self.app_handle.clone(), id, true).await;
-                        }
-                        // Pause logic not yet implemented
-                        PauseEvent(id) => pause_transfer(self.app_handle.clone(), id, true).await,
-                        TransferStateUpdate(update) => {
-                            let _ = self.app_handle.emit("transferUpdate", update);
-                        }
-                        NewTransferMsg(transfer) => {
-                            let _ = self.app_handle.emit(
-                                "newTransfer",
-                                NewTransfer {
-                                    is_incoming: true,
-                                    ..transfer
-                                },
-                            );
-                        }
-                    }
-                };
-            }
+            self.poll_comm_channel(data_channel).await;
         }
     }
 }
@@ -184,10 +183,10 @@ pub struct WebRTCInterface {
 }
 
 impl WebRTCInterface {
-    pub async fn new(app_handle: AppHandle) -> Result<Self, Error> {
+    pub async fn new(app_handle: AppHandle, role: Option<ConnectionRole>) -> Result<Self, Error> {
         let handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {
-                role: Nil,
+                role: role.unwrap_or(Nil),
                 is_connected: false,
             }),
             comm_data_channel: RwLock::new(None),

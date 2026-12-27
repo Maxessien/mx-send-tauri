@@ -2,6 +2,7 @@ use std::{collections::{HashMap}, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use webrtc::peer_connection::RTCSessionDescription;
 
 pub struct SessionId(pub Uuid);
 
@@ -18,7 +19,7 @@ pub struct WsSessionQuery {
     pub session: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct CreateConnRes {
     pub session_id: Uuid,
     pub ip_address: String,
@@ -124,12 +125,12 @@ pub struct CancelOngoingDownload {
 
 #[derive(Serialize, Deserialize)]
 pub struct MakeOfferReq {
-    pub offer: String,
+    pub offer: RTCSessionDescription,
 }
 
 #[derive(Serialize, Deserialize)]
 pub struct MakeOfferRes {
-    pub answer: String,
+    pub answer: RTCSessionDescription,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

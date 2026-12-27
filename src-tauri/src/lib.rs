@@ -27,7 +27,8 @@ pub fn run() {
             commands::list_files,
             commands::list_dir,
             commands::get_transfer_path,
-            commands::cancel_transfer
+            commands::cancel_transfer,
+            commands::connect_to_server
         ])
         .manage(Mutex::new(AllowedFileList { list: Vec::new() }))
         .manage(Mutex::new(SessionId(Uuid::new_v4())))

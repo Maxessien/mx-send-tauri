@@ -56,8 +56,7 @@ pub async fn make_offer(
     State(app): State<AppHandle>,
     Json(req): Json<MakeOfferReq>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let offer: RTCSessionDescription =
-        serde_json::from_str(&req.offer).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let offer: RTCSessionDescription = req.offer;
 
     let webrtc_state = app.state::<RwLock<Option<WebRTCInterface>>>();
     let write_lock = webrtc_state.write().await;
@@ -75,16 +74,13 @@ pub async fn make_offer(
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-            let serialized_ans =
-                serde_json::to_string(&answer).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
             lock.peer_conn
-                .set_local_description(answer)
+                .set_local_description(answer.clone())
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
             Ok(Json::from(MakeOfferRes {
-                answer: serialized_ans,
+                answer,
             }))
         }
         None => Err(StatusCode::INTERNAL_SERVER_ERROR),

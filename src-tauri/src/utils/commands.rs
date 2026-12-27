@@ -1,6 +1,8 @@
 use axum_server::Handle;
 use futures_util::lock::Mutex;
 use local_ip_address::local_ip;
+use reqwest::Client;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use std::fs::create_dir_all;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -17,27 +19,30 @@ use walkdir::WalkDir;
 use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
 
 use crate::transports::axum::{self};
-use crate::transports::webrtc::{WebRTCInterface};
+use crate::transports::webrtc::WebRTCInterface;
 use crate::utils::file::{self, get_file_type, load_traversal_cache, save_traversal_result};
 use crate::utils::helpers::{get_dirs, get_home_dir, run_pause_loop};
 use crate::utils::models::*;
 
 #[tauri::command]
-pub async fn create_conn_server<'a>(
+pub async fn create_conn_server(
     app_handle: tauri::AppHandle,
-    state: tauri::State<'a, Mutex<SessionId>>,
-    webrtc_state: tauri::State<'a, RwLock<Option<WebRTCInterface>>>,
+    state: tauri::State<'_, Mutex<SessionId>>,
+    webrtc_state: tauri::State<'_, RwLock<Option<WebRTCInterface>>>,
 ) -> Result<CreateConnRes, String> {
     let port = axum::create_server(app_handle.clone()).await;
     let mut webrtc_write_lock = webrtc_state.write().await;
 
-    *webrtc_write_lock = Some(match WebRTCInterface::new(app_handle.clone()).await {
-        Ok(wrtc) => wrtc,
-        Err(_) => {
-            disconnect_server(app_handle).await?;
-            return Err("Failed to create connection server".to_string());
-        }
-    });
+    *webrtc_write_lock = Some(
+        match WebRTCInterface::new(app_handle.clone(), Some(ConnectionRole::Sender)).await {
+            Ok(wrtc) => wrtc,
+            Err(_) => {
+                drop(webrtc_write_lock);
+                disconnect_server(app_handle).await?;
+                return Err("Failed to create connection server".to_string());
+            }
+        },
+    );
 
     drop(webrtc_write_lock);
 
@@ -58,6 +63,84 @@ pub async fn create_conn_server<'a>(
         port,
     };
     Ok(res)
+}
+
+#[tauri::command]
+pub async fn connect_to_server(
+    webrtc_state: tauri::State<'_, RwLock<Option<WebRTCInterface>>>,
+    app_handle: tauri::AppHandle,
+    connect_info: CreateConnRes,
+) -> Result<(), String> {
+    let mut webrtc_write_lock = webrtc_state.write().await;
+
+    *webrtc_write_lock = Some(
+        match WebRTCInterface::new(app_handle.clone(), Some(ConnectionRole::Reciever)).await {
+            Ok(wrtc) => wrtc,
+            Err(_) => {
+                drop(webrtc_write_lock);
+                disconnect_server(app_handle).await?;
+                return Err("Failed to create connection server".to_string());
+            }
+        },
+    );
+
+    if let Some(webrtc_interface) = webrtc_write_lock.as_ref() {
+        let comm_channel = webrtc_interface.peer_conn.create_data_channel(
+            "Communication",
+            Some(RTCDataChannelInit {
+                ordered: true,
+                ..RTCDataChannelInit::default()
+            }),
+        ).await.map_err(|_| "Couldn't create communication channel".to_string())?;
+        let mut comm_lock = webrtc_interface.handler.comm_data_channel.write().await;
+        *comm_lock = Some(comm_channel.clone());
+        drop(comm_lock);
+
+        webrtc_interface.handler.poll_comm_channel(comm_channel).await ;
+        
+        let mut headers = HeaderMap::new();
+        let auth_vlue =
+            HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
+                .map_err(|_| "Failed to create header value")?;
+        headers.insert(AUTHORIZATION, auth_vlue);
+
+        let offer = webrtc_interface
+            .peer_conn
+            .create_offer(None)
+            .await
+            .map_err(|_| "Failed to create offer".to_string())?;
+
+        webrtc_interface
+            .peer_conn
+            .set_local_description(offer.clone())
+            .await
+            .map_err(|_| "Couldn't set local desc".to_string())?;
+
+        let req_body = MakeOfferReq { offer };
+
+        let answer = Client::new()
+            .post(format!(
+                "http://{}:{}/offer",
+                connect_info.ip_address, connect_info.port
+            ))
+            .headers(headers)
+            .json(&req_body)
+            .send()
+            .await
+            .map_err(|_| "Failed to make offer".to_string())?
+            .json::<MakeOfferRes>()
+            .await
+            .map_err(|_| "Failed to parse offer response".to_string())?
+            .answer;
+
+        webrtc_interface
+            .peer_conn
+            .set_remote_description(answer)
+            .await
+            .map_err(|_| "Failed to set remote desc".to_string())?;
+    };
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -312,7 +395,14 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     let comm_channel: Arc<dyn DataChannel>;
 
     // Create communication data channel if none exist
-    if let Some(ch) = write_lock.handler.clone().comm_data_channel.read().await.as_ref() {
+    if let Some(ch) = write_lock
+        .handler
+        .clone()
+        .comm_data_channel
+        .read()
+        .await
+        .as_ref()
+    {
         comm_channel = ch.clone();
     } else {
         let comm_data_channel = write_lock
@@ -388,14 +478,11 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     drop(rdr);
 
     let mut buf = vec![0u8; 64 * 1024];
-    let mut file = match File::open(file_info.file_path)
-        .await
-        .map_err(|_| "Failed to open file")
-    {
+    let mut file = match File::open(file_info.file_path).await {
         Ok(f) => f,
-        Err(e) => {
+        Err(_) => {
             let _ = transfer_data_channel.close().await;
-            return Err(e.to_string());
+            return Err("Failed to open file".to_string());
         }
     };
     let mut curr = 0usize;
