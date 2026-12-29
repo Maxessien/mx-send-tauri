@@ -3,7 +3,6 @@ import { FaArrowRight, FaFolder, FaTrash } from "react-icons/fa";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router";
 import { RootState } from "../../store";
-import { addTransferred } from "../../store-slices/allFilesSlice";
 import { setSettings } from "../../store-slices/settingsSlice";
 import Button from "../reusable-components/Button";
 import {
@@ -11,6 +10,7 @@ import {
   ToggleItem,
   WarningPopup,
 } from "../reusable-components/SettingsReusable";
+import { updateTransfers } from "../../store-slices/filesSlice";
 
 const SettingsTab = () => {
   const dispatch = useDispatch();
@@ -151,7 +151,7 @@ const SettingsTab = () => {
                 show: true,
                 message: "Are you sure you want to clear history",
                 acceptFn: () => {
-                  dispatch(addTransferred({ files: [], mode: "replace" }));
+                  dispatch(updateTransfers([]));
                 },
               });
             },

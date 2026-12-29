@@ -6,15 +6,15 @@ const TabFilesWrapper = ({ files }: { files: FileRes[] }) => {
   return (
     <>
       <div className="w-full space-y-2">
-        {files.length > 0 ? files.map(({ file_name, file_path, file_size, type, last_modified }) => {
+        {files.length > 0 ? files.map(({ file_name, file_path, file_size, file_type, last_modified }) => {
           return (
             <TabListItem
               key={file_name + file_path}
               fileName={file_name}
               filePath={file_path}
               fileSize={file_size}
-              type={type}
-              previewImgUrl={FILE_PREVIEW_IMAGES?.[type] || undefined}
+              type={file_type}
+              previewImgUrl={FILE_PREVIEW_IMAGES?.[file_type] || undefined}
               mod={last_modified}
             />
           );

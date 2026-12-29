@@ -3,7 +3,6 @@ import { FaSearch } from "react-icons/fa";
 import { FaArrowsRotate } from "react-icons/fa6";
 import { MdFilterList } from "react-icons/md";
 import { useSelector } from "react-redux";
-import { useGetFiles } from "../../hooks/useGetFiles";
 import { RootState } from "../../store";
 import { FileRes, FileResType, List } from "../../types";
 import { sortFileList } from "../../utils/file-utils";
@@ -11,6 +10,7 @@ import Button from "../reusable-components/Button";
 import TabFilesWrapper from "./TabFilesWrapper";
 import TabLoader from "./TabLoader";
 import ImageFiles from "./ImageFiles";
+import { useGetFiles } from "../../hooks/useFiles";
 
 interface Actions extends Omit<List, "list"> {
   search: string;
@@ -138,7 +138,7 @@ const Tab = ({
         )}
       </div>
       <TabLoader isLoading={query.isFetching}>
-        {tabType !== "image" ? (
+        {tabType !== "Image" ? (
           <TabFilesWrapper files={list ?? []} />
         ) : (
           <ImageFiles images={list ?? []} />

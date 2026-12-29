@@ -3,10 +3,10 @@ import { RootState } from "../../store";
 import { TabListItemProps } from "../../types";
 import { FILE_PREVIEW_IMAGES, formatFileSize } from "../../utils/file-utils";
 import { FaCheck } from "react-icons/fa";
-import { useSelectFile } from "../../hooks/useSelectFile";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os"
 import { view } from "tauri-plugin-view-api"
+import { useSelectFile } from "../../hooks/useFiles";
 
 const TabListItem = ({
   fileName,
@@ -16,7 +16,7 @@ const TabListItem = ({
   type,
   mod,
 }: TabListItemProps) => {
-  const selected = useSelector((state: RootState) => state.allFiles.selected);
+  const selected = useSelector((state: RootState) => state.files.selected);
   const { handleSelection } = useSelectFile();
 
   const checkSelected = () =>
@@ -33,7 +33,7 @@ const TabListItem = ({
             file_name: fileName,
             file_path: filePath,
             file_size: fileSize,
-            type,
+            file_type: type,
             last_modified: mod,
           })
         }

@@ -2,7 +2,7 @@ import Tab from "./Tab";
 
 
 const VideoTab = () => {
-  return <Tab tabType="video" tabTitle="Video Files" />;
+  return <Tab tabType="Video" tabTitle="Video Files" />;
 };
 
 export default VideoTab;

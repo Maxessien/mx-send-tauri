@@ -1,6 +1,5 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactElement, ReactNode } from "react";
-
-import { FileResType } from "./files";
+import { FileResType } from "./tauri-rust";
 
 
 export interface NavItemProps {

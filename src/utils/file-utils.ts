@@ -1,34 +1,25 @@
 import { Socket } from "socket.io-client";
 import {
   AppSettings,
-  FileResRaw,
+  FileRes,
   FileResType,
-  FileTransferred,
   List,
-  MergedHistory,
-  Transfer,
 } from "../types";
 import { getVersion } from "@tauri-apps/api/app";
 
 export const FILE_PREVIEW_IMAGES: Record<FileResType, string> = {
-  audio: "/audio-icon.png",
-  video: "/icons8-video-100.png",
-  document: "/document-icon.png",
-  image: "/icons8-image-100.png",
+  Audio: "/audio-icon.png",
+  Video: "/icons8-video-100.png",
+  Document: "/document-icon.png",
+  Image: "/icons8-image-100.png",
+  Other: ""
 };
 
-export const determineFilesEqual = (file1: FileResRaw, file2: FileResRaw) => {
+export const determineFilesEqual = (file1: FileRes, file2: FileRes) => {
   return (
     file1.file_name === file2.file_name && file1.file_path === file2.file_path
   );
 };
-
-export const determineTransfersEqual = (
-  transfer1: Omit<Transfer, "current" | "total">,
-  transfer2: Omit<Transfer, "current" | "total">,
-) =>
-  determineFilesEqual(transfer1, transfer2) &&
-  transfer1.sender_id === transfer2.sender_id;
 
 export const formatFileSize = (size: number) => {
   if (size < Math.pow(1024, 2)) return `${(size / 1024).toFixed(0)} KB`;
@@ -37,21 +28,6 @@ export const formatFileSize = (size: number) => {
   }
 
   return `${(size / Math.pow(1024, 3)).toFixed(1)} GB`;
-};
-
-export const getRustFileType = (type: FileResType) => {
-  switch (type) {
-    case "audio":
-      return "Audio";
-    case "document":
-      return "Document";
-    case "image":
-      return "Image";
-    case "video":
-      return "Video";
-    default:
-      return null;
-  }
 };
 
 export const capitalise = (word: string) => {
@@ -113,30 +89,6 @@ export const sortTransferred = (infos: FileTransferred[]) => {
   }
 
   return merged;
-};
-
-export const emitCancelEvent = (f: Transfer, socket: Socket | null, is_transferring = false) => {
-  const {
-    file_name,
-    file_path,
-    file_size,
-    type,
-    sender_id, file_type,
-    last_modified,
-  } = f;
-  socket?.emit("progress", {
-    current: 0,
-    file_name,
-    file_path,
-    file_size,
-    file_type: file_type ?? type ?? "document",
-    total: file_size,
-    sender_id,
-    is_cancelled: true,
-    is_transferring,
-    last_modified,
-    type,
-  } as Transfer);
 };
 
 export const defaultSettings: AppSettings = {

@@ -3,7 +3,7 @@ import Tab from "./Tab"
 
 const ImageTab = () => {
   return (
-    <Tab tabType="image" tabTitle="Image Files" />
+    <Tab tabType="Image" tabTitle="Image Files" />
   )
 }
 
