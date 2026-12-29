@@ -6,6 +6,12 @@ use webrtc::peer_connection::RTCSessionDescription;
 
 pub struct SessionId(pub Uuid);
 
+pub struct Server {
+    pub is_active: bool,
+    pub ip_addr: Option<String>,
+    pub port: Option<String>
+}
+
 #[derive(Deserialize, Serialize, Clone)]
 pub enum FileType {
     Audio,
@@ -33,19 +39,6 @@ pub struct FileRes {
     pub file_path: PathBuf,
     pub last_modified: SystemTime,
     pub file_type: String,
-}
-
-#[derive(Clone)]
-pub struct FileInfo {
-    pub name: String,
-    pub size: u64,
-    pub id: Uuid,
-    pub path: PathBuf,
-    pub file_type: FileType,
-}
-
-pub struct AllowedFileList {
-    pub list: Vec<FileInfo>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -93,14 +86,6 @@ pub struct Progress {
     pub id: String,
     pub curr: usize,
     pub total: usize,
-}
-
-#[derive(Deserialize)]
-pub struct FileInfoQuery {
-    pub name: String,
-    pub size: usize,
-    pub transfer_id: String,
-    pub sender_id: String,
 }
 
 #[derive(Serialize)]

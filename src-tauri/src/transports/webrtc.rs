@@ -8,15 +8,24 @@ use tokio::{
     time::{self, Instant},
 };
 use webrtc::{
-    data_channel::{DataChannel, DataChannelEvent::OnMessage}, error::Error, peer_connection::{
+    data_channel::{DataChannel, DataChannelEvent::OnMessage},
+    error::Error,
+    peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
         RTCPeerConnectionState,
     },
 };
 
 use crate::utils::{
-    commands::{cancel_transfer, pause_transfer}, file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename}, helpers::run_pause_loop, models::{
-        CancelledTransfers, CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate}, ConnectionRole::{self, Nil}, ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState, TransferUpdate,
+    commands::{cancel_transfer, pause_transfer},
+    file::{get_file_type, get_save_dir, handle_duplicate_path, sanitize_filename},
+    helpers::run_pause_loop,
+    models::{
+        CancelledTransfers,
+        CommMessage::{self, CancelEvent, NewTransferMsg, PauseEvent, TransferStateUpdate},
+        ConnectionRole::{self, Nil},
+        ConnectionState, NewTransfer, Progress, TransferDataChannelInfo, TransferState,
+        TransferUpdate,
     },
 };
 
@@ -37,18 +46,19 @@ impl PeerConnHandler {
         );
 
         if let Some(channel) = &self.comm_data_channel.read().await.as_ref()
-            && let Ok(parsed) = serde_json::to_string(&TransferUpdate {
-                state: new_state,
-                transfer_id: transfer_id,
-            })
+            && let Ok(parsed) =
+                serde_json::to_string(&CommMessage::TransferStateUpdate(TransferUpdate {
+                    state: new_state,
+                    transfer_id: transfer_id,
+                }))
         {
             let _ = channel.send_text(&parsed).await;
         };
     }
-    
+
     pub async fn poll_comm_channel(&self, data_channel: Arc<dyn DataChannel>) {
         let app_handle = self.app_handle.clone();
-        
+
         tokio::task::spawn(async move {
             while let Some(data) = data_channel.poll().await {
                 if let OnMessage(msg) = data
@@ -108,12 +118,12 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                     .is_none()
                 && let Ok(dir) = get_save_dir(&self.app_handle).await
                 && let sanitized_name = sanitize_filename(&parsed.file_name)
-                && let file_path = dir
+                && let file_path_tmp = dir
                     .join(get_file_type(&sanitized_name))
                     .join(&sanitized_name)
-                && let Ok(mut file) =
-                    File::create(handle_duplicate_path(&file_path).unwrap_or(file_path.clone()))
-                        .await
+                && let file_path =
+                    handle_duplicate_path(&file_path_tmp).unwrap_or(file_path_tmp.clone())
+                && let Ok(mut file) = File::create(&file_path).await
             {
                 let mut recieved: usize = 0;
                 let mut timer = Instant::now();
@@ -171,7 +181,7 @@ impl PeerConnectionEventHandler for PeerConnHandler {
             *write_lock = Some(data_channel.clone());
 
             drop(write_lock);
-            
+
             self.poll_comm_channel(data_channel).await;
         }
     }
@@ -212,6 +222,12 @@ impl WebRTCInterface {
     }
 
     pub async fn reset(&mut self, app_handle: AppHandle) {
+        if let Some(comm_ch) = self.handler.comm_data_channel.read().await.as_ref() {
+            let _ = comm_ch.close().await;
+        }
+
+        let _ = self.peer_conn.close().await;
+        
         // Reset Communication Data Channel
         self.handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {

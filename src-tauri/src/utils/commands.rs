@@ -29,7 +29,26 @@ pub async fn create_conn_server(
     app_handle: tauri::AppHandle,
     state: tauri::State<'_, Mutex<SessionId>>,
     webrtc_state: tauri::State<'_, RwLock<Option<WebRTCInterface>>>,
+    server_state: tauri::State<'_, RwLock<Server>>,
 ) -> Result<CreateConnRes, String> {
+    let mut id_state = state.lock().await;
+    let id = Uuid::new_v4();
+    id_state.0 = id.clone();
+    drop(id_state);
+
+    let server_state_lock = server_state.read().await;
+
+    if let Some(ip) = server_state_lock.ip_addr.as_ref()
+        && let Some(port) = server_state_lock.port.as_ref()
+        && server_state_lock.is_active
+    {
+        return Ok(CreateConnRes {
+            ip_address: ip.clone(),
+            port: port.clone(),
+            session_id: id,
+        });
+    }
+
     let port = axum::create_server(app_handle.clone()).await;
     let mut webrtc_write_lock = webrtc_state.write().await;
 
@@ -46,9 +65,6 @@ pub async fn create_conn_server(
 
     drop(webrtc_write_lock);
 
-    let mut id_state = state.lock().await;
-    id_state.0 = Uuid::new_v4();
-
     let ip = match local_ip() {
         Ok(addr) => addr.to_string(),
         Err(err) => {
@@ -57,11 +73,19 @@ pub async fn create_conn_server(
         }
     };
 
+    {
+        let mut write_lock = server_state.write().await;
+        write_lock.is_active = true;
+        write_lock.port = Some(port.clone());
+        write_lock.ip_addr = Some(ip.clone());
+    }
+
     let res = CreateConnRes {
-        session_id: id_state.0,
+        session_id: id,
         ip_address: ip,
         port,
     };
+
     Ok(res)
 }
 
@@ -85,19 +109,26 @@ pub async fn connect_to_server(
     );
 
     if let Some(webrtc_interface) = webrtc_write_lock.as_ref() {
-        let comm_channel = webrtc_interface.peer_conn.create_data_channel(
-            "Communication",
-            Some(RTCDataChannelInit {
-                ordered: true,
-                ..RTCDataChannelInit::default()
-            }),
-        ).await.map_err(|_| "Couldn't create communication channel".to_string())?;
+        let comm_channel = webrtc_interface
+            .peer_conn
+            .create_data_channel(
+                "Communication",
+                Some(RTCDataChannelInit {
+                    ordered: true,
+                    ..RTCDataChannelInit::default()
+                }),
+            )
+            .await
+            .map_err(|_| "Couldn't create communication channel".to_string())?;
         let mut comm_lock = webrtc_interface.handler.comm_data_channel.write().await;
         *comm_lock = Some(comm_channel.clone());
         drop(comm_lock);
 
-        webrtc_interface.handler.poll_comm_channel(comm_channel).await ;
-        
+        webrtc_interface
+            .handler
+            .poll_comm_channel(comm_channel)
+            .await;
+
         let mut headers = HeaderMap::new();
         let auth_vlue =
             HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
@@ -123,6 +154,7 @@ pub async fn connect_to_server(
                 "http://{}:{}/offer",
                 connect_info.ip_address, connect_info.port
             ))
+            .timeout(Duration::from_mins(5))
             .headers(headers)
             .json(&req_body)
             .send()
@@ -151,6 +183,14 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
         if let Some(h) = handle.take() {
             h.graceful_shutdown(Some(Duration::from_secs(1)));
         };
+    }
+
+    {
+        let server_state = app.state::<RwLock<Server>>();
+        let mut write_lock = server_state.write().await;
+        write_lock.is_active = false;
+        write_lock.port = None;
+        write_lock.ip_addr = None;
     }
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
@@ -182,7 +222,7 @@ pub async fn list_files(
     file_type: FileType,
     mut extra_paths: Vec<PathBuf>,
 ) -> Result<Vec<FileRes>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn(async move {
         let dirs = get_dirs(&app_handle);
         extra_paths.append(&mut dirs.to_vec());
         drop(dirs);
@@ -232,7 +272,7 @@ pub async fn list_files(
 
         if let Ok(dir) = app_handle.path().app_data_dir() {
             // Implement failure handling later
-            let _ = save_traversal_result(dir.join("cache"), &file_type, &files);
+            let _ = save_traversal_result(dir.join("cache"), &file_type, &files).await;
         }
 
         Ok(files)
@@ -374,10 +414,11 @@ pub fn get_transfer_path(
 
     if path.exists() {
         Ok(path)
-    } else if let Err(_) = create_dir_all(path) {
-        Err("()".to_string())
     } else {
-        Err("Path does not exist".to_string())
+        match create_dir_all(&path) {
+            Ok(_) => Ok(path),
+            Err(_) => Err("Failed to create dir".to_string()),
+        }
     }
 }
 

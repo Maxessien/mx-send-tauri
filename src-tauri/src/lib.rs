@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     transports::webrtc::WebRTCInterface, utils::{
-        commands, models::{AllowedFileList, CancelledTransfers, PausedTransfers, SessionId},
+        commands, models::{CancelledTransfers, PausedTransfers, Server, SessionId},
     },
 };
 
@@ -28,13 +28,16 @@ pub fn run() {
             commands::list_dir,
             commands::get_transfer_path,
             commands::cancel_transfer,
-            commands::connect_to_server
+            commands::connect_to_server,
+            commands::send_file,
+            commands::pause_transfer,
+            commands::get_traversal_cache
         ])
-        .manage(Mutex::new(AllowedFileList { list: Vec::new() }))
         .manage(Mutex::new(SessionId(Uuid::new_v4())))
         .manage(Mutex::new(None::<Handle<SocketAddr>>))
         .manage(RwLock::new(PausedTransfers::new()))
         .manage(RwLock::new(CancelledTransfers::new()))
+        .manage(RwLock::new(Server {is_active: false, ip_addr: None, port: None}))
         .manage(RwLock::new(None::<WebRTCInterface>))
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

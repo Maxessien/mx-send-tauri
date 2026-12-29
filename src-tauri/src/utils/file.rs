@@ -117,7 +117,7 @@ pub async fn get_save_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     };
 
     let full_path = path.join("MxSend");
-    if path.exists() {
+    if full_path.exists() {
         return Ok(full_path);
     } else {
         if let Err(_) = create_dir_all(&full_path).await {
