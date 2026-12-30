@@ -19,7 +19,9 @@ use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
 
 use crate::transports::axum::{self};
 use crate::transports::webrtc::{PeerConnHandler, WebRTCInterface};
-use crate::utils::file::{self, get_file_type, load_traversal_cache, save_traversal_result};
+use crate::utils::file::{
+    self, get_file_type, load_traversal_cache, sanitize_filename, save_traversal_result,
+};
 use crate::utils::helpers::{get_dirs, get_home_dir, run_pause_loop};
 use crate::utils::models::*;
 
@@ -147,6 +149,14 @@ pub async fn connect_to_server(
             .set_local_description(offer.clone())
             .await
             .map_err(|_| "Couldn't set local desc".to_string())?;
+
+        // Wait for ice gathering
+        tokio::select! {
+            _ = webrtc_interface.handler.cncln_token.cancelled()=> {},
+            _ = tokio::time::sleep(Duration::from_millis(700))=> {
+                return Err("ICE gathering timed out".to_string());
+            }
+        };
 
         let req_body = MakeOfferReq { offer };
 
@@ -438,10 +448,11 @@ pub async fn list_dir(
 
 #[tauri::command]
 pub fn get_transfer_path(
-    file_name: String,
+    file: String,
     file_type: FileType,
     app: tauri::AppHandle,
 ) -> Result<PathBuf, String> {
+    let file_name = sanitize_filename(&file);
     let home = get_home_dir(&app).join("MxSend");
     let path_dir: PathBuf = match file_type {
         FileType::Audio => home.join("audio"),

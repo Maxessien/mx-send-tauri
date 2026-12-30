@@ -7,6 +7,7 @@ use tokio::{
     sync::RwLock,
     time::{self, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use webrtc::{
     data_channel::{
         DataChannel,
@@ -15,7 +16,7 @@ use webrtc::{
     error::Error,
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
-        RTCPeerConnectionState,
+        RTCIceConnectionState, RTCPeerConnectionState,
     },
 };
 
@@ -36,6 +37,7 @@ pub struct PeerConnHandler {
     pub conn_state: RwLock<ConnectionState>,
     pub app_handle: AppHandle,
     pub comm_data_channel: RwLock<Option<Arc<dyn DataChannel>>>,
+    pub cncln_token: CancellationToken,
 }
 
 impl PeerConnHandler {
@@ -132,6 +134,12 @@ impl PeerConnHandler {
 
 #[async_trait]
 impl PeerConnectionEventHandler for PeerConnHandler {
+    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
+        if state == RTCIceConnectionState::Completed {
+            self.cncln_token.cancel();
+        }
+    }
+
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
         let mut write_lock = self.conn_state.write().await;
         match state {
@@ -276,6 +284,7 @@ impl WebRTCInterface {
             }),
             comm_data_channel: RwLock::new(None),
             app_handle,
+            cncln_token: CancellationToken::new(),
         });
 
         let config = RTCConfigurationBuilder::new()
@@ -311,6 +320,7 @@ impl WebRTCInterface {
             }),
             comm_data_channel: RwLock::new(None),
             app_handle,
+            cncln_token: CancellationToken::new(),
         });
     }
 }
