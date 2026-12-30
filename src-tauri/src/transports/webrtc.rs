@@ -66,18 +66,28 @@ impl PeerConnHandler {
     }
 
     pub async fn wait_for_channel(comm_channel: &Arc<dyn DataChannel>) -> Result<(), String> {
-        while let Some(ev) = comm_channel.poll().await {
-            match ev {
-                DataChannelEvent::OnOpen => {
-                    break;
-                }
-                _ => {
-                    return Err("Failed to open channel".to_string());
+        let wait = async || {
+            while let Some(ev) = comm_channel.poll().await {
+                match ev {
+                    DataChannelEvent::OnOpen => {
+                        break;
+                    }
+                    _ => {
+                        return Err("Failed to open channel".to_string());
+                    }
                 }
             }
-        }
+            Ok(())
+        };
 
-        Ok(())
+        tokio::select! {
+            val = wait() => {
+                return val
+            },
+            _ = tokio::time::sleep(Duration::from_millis(700))=> {
+                return Err("Wait timed out".to_string());
+            }
+        };
     }
 
     pub async fn poll_comm_channel(&self, data_channel: Arc<dyn DataChannel>) {

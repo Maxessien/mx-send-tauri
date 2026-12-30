@@ -130,11 +130,6 @@ pub async fn connect_to_server(
         *comm_lock = Some(comm_channel.clone());
         drop(comm_lock);
 
-        webrtc_interface
-            .handler
-            .poll_comm_channel(comm_channel.clone())
-            .await;
-
         let mut headers = HeaderMap::new();
         let auth_vlue =
             HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
@@ -178,6 +173,11 @@ pub async fn connect_to_server(
             .map_err(|_| "Failed to set remote desc".to_string())?;
 
         PeerConnHandler::wait_for_channel(&comm_channel).await?;
+
+        webrtc_interface
+            .handler
+            .poll_comm_channel(comm_channel)
+            .await;
     };
 
     Ok(())
