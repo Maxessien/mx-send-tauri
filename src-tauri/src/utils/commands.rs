@@ -126,15 +126,13 @@ pub async fn connect_to_server(
             .await
             .map_err(|_| "Couldn't create communication channel".to_string())?;
 
-        PeerConnHandler::wait_for_channel(&comm_channel).await?;
-
         let mut comm_lock = webrtc_interface.handler.comm_data_channel.write().await;
         *comm_lock = Some(comm_channel.clone());
         drop(comm_lock);
 
         webrtc_interface
             .handler
-            .poll_comm_channel(comm_channel)
+            .poll_comm_channel(comm_channel.clone())
             .await;
 
         let mut headers = HeaderMap::new();
@@ -178,6 +176,8 @@ pub async fn connect_to_server(
             .set_remote_description(answer)
             .await
             .map_err(|_| "Failed to set remote desc".to_string())?;
+
+        PeerConnHandler::wait_for_channel(&comm_channel).await?;
     };
 
     Ok(())
