@@ -67,9 +67,11 @@ impl PeerConnHandler {
 
     pub async fn wait_for_channel(comm_channel: &Arc<dyn DataChannel>) -> Result<(), String> {
         let wait = async || {
+            let mut opened = false;
             while let Some(ev) = comm_channel.poll().await {
                 match ev {
                     DataChannelEvent::OnOpen => {
+                        opened = true;
                         break;
                     }
                     _ => {
@@ -77,14 +79,19 @@ impl PeerConnHandler {
                     }
                 }
             }
-            Ok(())
+
+            if opened {
+                Ok(())
+            } else {
+                Err("Channel stopped streaming early".to_string())
+            }
         };
 
         tokio::select! {
             val = wait() => {
                 return val
             },
-            _ = tokio::time::sleep(Duration::from_millis(700))=> {
+            _ = tokio::time::sleep(Duration::from_millis(10_000))=> {
                 return Err("Wait timed out".to_string());
             }
         };
