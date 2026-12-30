@@ -64,7 +64,13 @@ impl PeerConnHandler {
                 }))
         {
             if (new_state == TransferState::Cancelled || new_state == TransferState::Paused)
-                && let Ok(event) = serde_json::to_string(&CommMessage::CancelEvent(transfer_id))
+                && let Ok(event) = serde_json::to_string(
+                    &(if new_state == TransferState::Cancelled {
+                        CommMessage::CancelEvent(transfer_id)
+                    } else {
+                        CommMessage::PauseEvent(transfer_id)
+                    }),
+                )
             {
                 let _ = channel.send_text(&event).await;
             }

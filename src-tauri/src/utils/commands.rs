@@ -161,6 +161,8 @@ pub async fn connect_to_server(
         return Err("Failed to connect to server".to_string());
     };
 
+    drop(webrtc_write_lock);
+
     let mut headers = HeaderMap::new();
     let auth_vlue =
         HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
@@ -183,7 +185,7 @@ pub async fn connect_to_server(
         .map_err(|_| "Failed to parse offer response".to_string())?
         .answer;
 
-    if let Some(webrtc_interface) = webrtc_write_lock.as_ref() {
+    if let Some(webrtc_interface) = webrtc_state.read().await.as_ref() {
         webrtc_interface
             .peer_conn
             .set_remote_description(answer)
