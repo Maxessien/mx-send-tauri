@@ -1,4 +1,4 @@
-import { FileResType } from "./files";
+import { FileResType } from "./tauri-rust";
 
 export type ActiveTab = FileResType | "transfers"
 

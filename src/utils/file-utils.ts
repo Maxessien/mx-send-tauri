@@ -1,4 +1,3 @@
-import { Socket } from "socket.io-client";
 import {
   AppSettings,
   FileRes,
@@ -65,31 +64,31 @@ export const sortFileList = ({ direction, list, sortBy }: List) => {
   return final;
 };
 
-export const sortTransferred = (infos: FileTransferred[]) => {
-  const sorted: { received: {[key: string]: MergedHistory}, sent: {[key: string]: MergedHistory} } = {received: {}, sent: {}};
+// export const sortTransferred = (infos: FileTransferred[]) => {
+//   const sorted: { received: {[key: string]: MergedHistory}, sent: {[key: string]: MergedHistory} } = {received: {}, sent: {}};
 
-  infos.forEach((info) => {
-    const dateString = new Date(info.date).toLocaleDateString();
-    const category: "received" | "sent" = info.isReceived ? "received" : "sent"
-    if (sorted[category][dateString]) {
-      sorted[category][dateString].files.push(info);
-    } else {
-      sorted[category][dateString] = { date: dateString, files: [info] };
-    }
-  });
+//   infos.forEach((info) => {
+//     const dateString = new Date(info.date).toLocaleDateString();
+//     const category: "received" | "sent" = info.isReceived ? "received" : "sent"
+//     if (sorted[category][dateString]) {
+//       sorted[category][dateString].files.push(info);
+//     } else {
+//       sorted[category][dateString] = { date: dateString, files: [info] };
+//     }
+//   });
 
-  const merged: { received: MergedHistory[], sent: MergedHistory[] } = { received: [], sent: [] };
+//   const merged: { received: MergedHistory[], sent: MergedHistory[] } = { received: [], sent: [] };
 
-  for (let info in sorted.received) {
-    merged.received.push(sorted.received[info]);
-  }
+//   for (let info in sorted.received) {
+//     merged.received.push(sorted.received[info]);
+//   }
 
-  for (let info in sorted.sent) {
-    merged.sent.push(sorted.sent[info]);
-  }
+//   for (let info in sorted.sent) {
+//     merged.sent.push(sorted.sent[info]);
+//   }
 
-  return merged;
-};
+//   return merged;
+// };
 
 export const defaultSettings: AppSettings = {
   cacheTraversalResult: true,

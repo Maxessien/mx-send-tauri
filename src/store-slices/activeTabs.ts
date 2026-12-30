@@ -2,7 +2,7 @@ import { createSlice } from "@reduxjs/toolkit";
 import { ActiveTab, ActiveTabState } from "../types";
 
 
-const initialState: ActiveTabState = { activeTab: "audio" };
+const initialState: ActiveTabState = { activeTab: "Audio" };
 
 const activeTab = createSlice({
     name: "activeTab",
