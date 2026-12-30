@@ -44,7 +44,7 @@ pub async fn create_server(app_handle: AppHandle) -> Result<String, String> {
 
         let cors = CorsLayer::new()
             .allow_methods([Method::POST])
-            .allow_headers(AUTHORIZATION);
+            .allow_headers([AUTHORIZATION]);
 
         let app = Router::new()
             .route("/offer", post(make_offer))
