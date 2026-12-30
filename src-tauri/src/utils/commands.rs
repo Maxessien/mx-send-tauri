@@ -448,11 +448,11 @@ pub async fn list_dir(
 
 #[tauri::command]
 pub fn get_transfer_path(
-    file: String,
+    file_name: String,
     file_type: FileType,
     app: tauri::AppHandle,
 ) -> Result<PathBuf, String> {
-    let file_name = sanitize_filename(&file);
+    let file_name = sanitize_filename(&file_name);
     let home = get_home_dir(&app).join("MxSend");
     let path_dir: PathBuf = match file_type {
         FileType::Audio => home.join("audio"),

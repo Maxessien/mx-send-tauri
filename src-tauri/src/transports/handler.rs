@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Json,
     body::Body,
@@ -78,6 +80,14 @@ pub async fn make_offer(
                 .set_local_description(answer.clone())
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+            // Wait for ice gathering
+            tokio::select! {
+                _ = lock.handler.cncln_token.cancelled()=> {},
+                _ = tokio::time::sleep(Duration::from_millis(700))=> {
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            };
 
             Ok(Json::from(MakeOfferRes { answer }))
         }

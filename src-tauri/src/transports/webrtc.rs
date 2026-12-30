@@ -16,7 +16,7 @@ use webrtc::{
     error::Error,
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
-        RTCIceConnectionState, RTCPeerConnectionState,
+        RTCIceGatheringState, RTCPeerConnectionState,
     },
 };
 
@@ -134,8 +134,8 @@ impl PeerConnHandler {
 
 #[async_trait]
 impl PeerConnectionEventHandler for PeerConnHandler {
-    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
-        if state == RTCIceConnectionState::Completed {
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete {
             self.cncln_token.cancel();
         }
     }
