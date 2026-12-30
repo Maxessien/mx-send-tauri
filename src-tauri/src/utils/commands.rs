@@ -626,22 +626,38 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     };
 
     let cancelled_state = app.state::<RwLock<CancelledTransfers>>();
+    let mut errored = false;
 
-    tokio::select! {
+    match tokio::select! {
         res1 = file_upload()=> {res1},
         _ = (async || {
             while let None = cancelled_state.read().await.0.get(&new_transfer.transfer_id) {
                 time::sleep(Duration::from_millis(200)).await;
             }
         })()=> {Ok(())}
-    }?;
+    } {
+        Ok(_) => {}
+        Err(_) => errored = true,
+    };
 
     let _ = transfer_data_channel.close().await;
+
+    let incomplete_upload = curr < file_info.file_size;
+
+    let state = (|| {
+        if errored {
+            TransferState::Error
+        } else if incomplete_upload {
+            TransferState::Cancelled
+        } else {
+            TransferState::Finished
+        }
+    })();
 
     let _ = app.emit(
         "transferUpdate",
         TransferUpdate {
-            state: TransferState::Finished,
+            state,
             transfer_id: new_transfer.transfer_id,
         },
     );

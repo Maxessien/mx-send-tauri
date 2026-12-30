@@ -97,7 +97,10 @@ pub fn matches_file_type(file_type: &FileType, entry: &DirEntry) -> bool {
 }
 
 #[cfg(target_os = "android")]
-pub async fn get_save_dir(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub async fn get_save_dir(
+    _app: &tauri::AppHandle,
+    sub_dir: Option<&str>,
+) -> Result<PathBuf, String> {
     let path = PathBuf::from("/storage/emulated/0/MxSend");
     if path.exists() {
         return Ok(path);
