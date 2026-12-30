@@ -467,6 +467,8 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     };
     let comm_channel: Arc<dyn DataChannel>;
 
+    let mut was_created = false;
+
     // Create communication data channel if none exist
     if let Some(ch) = write_lock
         .handler
@@ -495,12 +497,13 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
         comm_channel = comm_data_channel.clone();
 
         let mut inn_lock = write_lock.handler.comm_data_channel.write().await;
-        *inn_lock = Some(comm_data_channel)
+        *inn_lock = Some(comm_data_channel);
+        was_created = true;
     };
     drop(wtr);
 
     {
-        if let Some(webrtc_interface) = state.read().await.as_ref() {
+        if was_created && let Some(webrtc_interface) = state.read().await.as_ref() {
             webrtc_interface
                 .handler
                 .poll_comm_channel(comm_channel.clone())
@@ -580,6 +583,18 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
         Ok(f) => f,
         Err(_) => {
             let _ = transfer_data_channel.close().await;
+
+            tokio::spawn(async move {
+                PeerConnHandler::emit_state_update(
+                    new_transfer.transfer_id,
+                    TransferState::Error,
+                    false,
+                    app.clone(),
+                    comm_channel.clone(),
+                )
+                .await
+            });
+
             return Err("Failed to open file".to_string());
         }
     };

@@ -303,6 +303,13 @@ impl WebRTCInterface {
 
         let _ = self.peer_conn.close().await;
 
+        let pc_state = app_handle.state::<RwLock<Option<WebRTCInterface>>>();
+        let mut write_lock = pc_state.write().await;
+
+        *write_lock = None;
+
+        drop(write_lock);
+
         // Reset Communication Data Channel
         self.handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {

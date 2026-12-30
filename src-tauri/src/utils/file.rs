@@ -102,13 +102,19 @@ pub async fn get_save_dir(
     sub_dir: Option<&str>,
 ) -> Result<PathBuf, String> {
     let path = PathBuf::from("/storage/emulated/0/MxSend");
-    if path.exists() {
-        return Ok(path);
+
+    let full_path = match sub_dir {
+        Some(sub) => path.join(sub),
+        None => path,
+    };
+
+    if full_path.exists() {
+        return Ok(full_path);
     } else {
-        if let Err(_) = create_dir_all(&path).await {
+        if let Err(_) = create_dir_all(&full_path).await {
             return Err("Failed to create dir".to_string());
         } else {
-            return Ok(path);
+            return Ok(full_path);
         };
     };
 }
