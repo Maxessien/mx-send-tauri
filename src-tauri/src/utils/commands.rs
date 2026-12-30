@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::fs::File;
+use tokio::fs::{File, create_dir_all};
 use tokio::io::AsyncReadExt;
 use tokio::sync::RwLock;
 use tokio::time::{self, Instant};
@@ -257,6 +257,12 @@ pub async fn get_traversal_cache(
         .app_data_dir()
         .map_err(|_| String::from("Failed to get app data dir"))?
         .join("cache");
+
+    if !dir.exists() {
+        create_dir_all(&dir)
+            .await
+            .map_err(|_| "Failed to create dir".to_string())?;
+    }
 
     Ok(load_traversal_cache(dir, &file_type).map_err(|_| "Failed to load cache".to_string())?)
 }

@@ -102,6 +102,7 @@ impl PeerConnHandler {
             if opened {
                 Ok(())
             } else {
+                let _ = comm_channel.close().await;
                 Err("Channel stopped streaming early".to_string())
             }
         };
@@ -111,6 +112,7 @@ impl PeerConnHandler {
                 return val
             },
             _ = tokio::time::sleep(Duration::from_millis(10_000))=> {
+                let _ = comm_channel.close().await;
                 return Err("Wait timed out".to_string());
             }
         };
@@ -242,6 +244,7 @@ impl PeerConnectionEventHandler for PeerConnHandler {
 
                     // Delete partial file writes
                     if recieved < parsed.file_size {
+                        drop(file);
                         let _ = remove_file(file_path).await;
                         let state = incomplete_state.lock().await.clone();
                         if let Some(channel) = comm_data_channel_clone {
@@ -268,6 +271,8 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                             )
                             .await;
                         };
+
+                        return ();
                     };
 
                     let _ = app_handle_clone.emit(
