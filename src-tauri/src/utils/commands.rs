@@ -219,6 +219,10 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
         webrtc_state.reset(app.clone()).await;
     }
 
+    *write_lock = None;
+
+    drop(write_lock);
+
     Ok(String::from("Shutdown successful"))
 }
 
