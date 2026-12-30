@@ -3,7 +3,6 @@ use futures_util::lock::Mutex;
 use local_ip_address::local_ip;
 use reqwest::Client;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
-use std::fs::create_dir_all;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use walkdir::WalkDir;
 use webrtc::data_channel::{DataChannel, RTCDataChannelInit};
 
 use crate::transports::axum::{self};
-use crate::transports::webrtc::WebRTCInterface;
+use crate::transports::webrtc::{PeerConnHandler, WebRTCInterface};
 use crate::utils::file::{self, get_file_type, load_traversal_cache, save_traversal_result};
 use crate::utils::helpers::{get_dirs, get_home_dir, run_pause_loop};
 use crate::utils::models::*;
@@ -49,7 +48,13 @@ pub async fn create_conn_server(
         });
     }
 
-    let port = axum::create_server(app_handle.clone()).await;
+    let port = match axum::create_server(app_handle.clone()).await {
+        Ok(v) => v,
+        Err(_) => {
+            disconnect_server(app_handle).await?;
+            return Err("Failed to create server".to_string());
+        }
+    };
     let mut webrtc_write_lock = webrtc_state.write().await;
 
     *webrtc_write_lock = Some(
@@ -67,8 +72,8 @@ pub async fn create_conn_server(
 
     let ip = match local_ip() {
         Ok(addr) => addr.to_string(),
-        Err(err) => {
-            dbg!(err);
+        Err(_) => {
+            disconnect_server(app_handle).await?;
             return Err(String::from("No Ip address found"));
         }
     };
@@ -193,6 +198,18 @@ pub async fn disconnect_server(app: tauri::AppHandle) -> Result<String, String> 
         write_lock.ip_addr = None;
     }
 
+    {
+        let paused_states = app.state::<RwLock<PausedTransfers>>();
+        let mut write_lock = paused_states.write().await;
+        write_lock.0.clear();
+    }
+
+    {
+        let cancelled_states = app.state::<RwLock<CancelledTransfers>>();
+        let mut write_lock = cancelled_states.write().await;
+        write_lock.0.clear();
+    }
+
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
     let mut write_lock = state.write().await;
     if let Some(webrtc_state) = write_lock.as_mut() {
@@ -230,12 +247,7 @@ pub async fn list_files(
         for dir in extra_paths {
             let walker = WalkDir::new(dir);
             let entries = walker.into_iter().filter_map(|e| e.ok()).filter(|e| {
-                let not_hidden = e
-                    .path()
-                    .to_str()
-                    .unwrap_or(".filter")
-                    .split("/")
-                    .all(|f| !f.starts_with("."));
+                let not_hidden = !e.is_hidden();
                 return file::matches_file_type(&file_type, e) && not_hidden;
             });
 
@@ -291,11 +303,22 @@ pub async fn cancel_transfer(app: tauri::AppHandle, id: String, is_external: boo
     cancel.0.insert(id.clone(), is_external);
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
-    if !is_external && let Some(write_lock) = state.read().await.as_ref() {
-        write_lock
-            .handler
-            .emit_state_update(id, TransferState::Cancelled)
-            .await;
+    if let Some(read_lock) = state.read().await.as_ref()
+        && let Some(channel) = read_lock.handler.comm_data_channel.read().await.as_ref()
+    {
+        let ch_clone = channel.clone();
+        let app_clone = app.clone();
+
+        tokio::spawn(async move {
+            PeerConnHandler::emit_state_update(
+                id,
+                TransferState::Cancelled,
+                is_external,
+                app_clone,
+                ch_clone,
+            )
+            .await
+        });
     }
 }
 
@@ -303,18 +326,31 @@ pub async fn cancel_transfer(app: tauri::AppHandle, id: String, is_external: boo
 pub async fn pause_transfer(app: tauri::AppHandle, id: String, is_external: bool) -> () {
     let state = app.state::<RwLock<PausedTransfers>>();
     let mut cancel = state.write().await;
+    let mut paused = true;
     if let Some(_) = cancel.0.get(&id) {
         cancel.0.remove(&id);
     } else {
         cancel.0.insert(id.clone(), is_external);
+        paused = false;
     }
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
-    if !is_external && let Some(read_lock) = state.read().await.as_ref() {
-        read_lock
-            .handler
-            .emit_state_update(id, TransferState::Paused)
-            .await;
+    if let Some(read_lock) = state.read().await.as_ref()
+        && let Some(channel) = read_lock.handler.comm_data_channel.read().await.as_ref()
+    {
+        let ch_clone = channel.clone();
+        let app_clone = app.clone();
+
+        let new_state = if paused {
+            TransferState::Paused
+        } else {
+            TransferState::Active
+        };
+
+        tokio::spawn(async move {
+            PeerConnHandler::emit_state_update(id, new_state, is_external, app_clone, ch_clone)
+                .await
+        });
     }
 }
 
@@ -343,16 +379,11 @@ pub async fn list_dir(
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| {
-                let not_hidden = e
-                    .path()
-                    .to_str()
-                    .unwrap_or(".filter")
-                    .split("/")
-                    .all(|f| !f.starts_with("."));
+                let not_hidden = !e.is_hidden();
                 if show_file {
-                    return true && not_hidden;
+                    return not_hidden;
                 } else {
-                    return e.file_type().is_dir();
+                    return not_hidden && e.file_type().is_dir();
                 }
             });
         for e in entries {
@@ -405,20 +436,18 @@ pub fn get_transfer_path(
     app: tauri::AppHandle,
 ) -> Result<PathBuf, String> {
     let home = get_home_dir(&app).join("MxSend");
-    let path: PathBuf = match file_type {
-        FileType::Audio => home.join("audio").join(file_name),
-        FileType::Document => home.join("document").join(file_name),
-        FileType::Video => home.join("video").join(file_name),
-        FileType::Image => home.join("image").join(file_name),
+    let path_dir: PathBuf = match file_type {
+        FileType::Audio => home.join("audio"),
+        FileType::Document => home.join("document"),
+        FileType::Video => home.join("video"),
+        FileType::Image => home.join("image"),
     };
+    let path = path_dir.join(file_name);
 
     if path.exists() {
         Ok(path)
     } else {
-        match create_dir_all(&path) {
-            Ok(_) => Ok(path),
-            Err(_) => Err("Failed to create dir".to_string()),
-        }
+        Err("File doesn't exist".to_string())
     }
 }
 
@@ -464,6 +493,15 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     };
     drop(wtr);
 
+    {
+        if let Some(webrtc_interface) = state.read().await.as_ref() {
+            webrtc_interface
+                .handler
+                .poll_comm_channel(comm_channel.clone())
+                .await;
+        }
+    }
+
     let new_transfer = NewTransfer {
         transfer_id: Uuid::new_v4().to_string(),
         file_name: file_info.file_name,
@@ -496,7 +534,7 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
         "Transfer{}",
         serde_json::to_string(&TransferDataChannelInfo {
             file_name: new_transfer.file_name,
-            file_size: new_transfer.file_size as usize,
+            file_size: new_transfer.file_size as u64,
             transfer_id: new_transfer.transfer_id.clone()
         })
         .map_err(|_| "Failed to serialize transfer data channel info")?
@@ -509,10 +547,19 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     {
         Ok(ch) => ch,
         Err(_) => {
-            read_lock
-                .handler
-                .emit_state_update(new_transfer.transfer_id, TransferState::Error)
-                .await;
+            let channel = comm_channel.clone();
+            let app_handle = app.clone();
+
+            tokio::spawn(async move {
+                PeerConnHandler::emit_state_update(
+                    new_transfer.transfer_id,
+                    TransferState::Error,
+                    false,
+                    app_handle,
+                    channel,
+                )
+            });
+
             return Err("Failed to create transfer channel".to_string());
         }
     };
@@ -526,7 +573,7 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
             return Err("Failed to open file".to_string());
         }
     };
-    let mut curr = 0usize;
+    let mut curr = 0u64;
     let mut timer = Instant::now();
 
     let mut file_upload = async || {
@@ -544,19 +591,6 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
                 break;
             }
 
-            curr += byte_count;
-            if timer.elapsed() > Duration::from_millis(700) {
-                let _ = app.emit(
-                    "progress",
-                    Progress {
-                        curr,
-                        id: new_transfer.transfer_id.clone(),
-                        total: file_info.file_size as usize,
-                    },
-                );
-                timer = Instant::now();
-            }
-
             if let Err(_) = transfer_data_channel
                 .send(BytesMut::from(&buf[..byte_count]))
                 .await
@@ -564,6 +598,19 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
                 let _ = transfer_data_channel.close().await;
                 return Err("Failed to send buffer".to_string());
             };
+
+            curr += byte_count as u64;
+            if timer.elapsed() > Duration::from_millis(700) {
+                let _ = app.emit(
+                    "progress",
+                    Progress {
+                        curr,
+                        id: new_transfer.transfer_id.clone(),
+                        total: file_info.file_size as u64,
+                    },
+                );
+                timer = Instant::now();
+            }
         }
         Ok(())
     };
@@ -580,6 +627,14 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
     }?;
 
     let _ = transfer_data_channel.close().await;
+
+    let _ = app.emit(
+        "transferUpdate",
+        TransferUpdate {
+            state: TransferState::Finished,
+            transfer_id: new_transfer.transfer_id,
+        },
+    );
 
     Ok(())
 }

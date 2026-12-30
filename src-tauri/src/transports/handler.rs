@@ -59,9 +59,9 @@ pub async fn make_offer(
     let offer: RTCSessionDescription = req.offer;
 
     let webrtc_state = app.state::<RwLock<Option<WebRTCInterface>>>();
-    let write_lock = webrtc_state.write().await;
+    let read_lock = webrtc_state.read().await;
 
-    match &*write_lock {
+    match read_lock.as_ref() {
         Some(lock) => {
             lock.peer_conn
                 .set_remote_description(offer)
@@ -79,9 +79,7 @@ pub async fn make_offer(
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-            Ok(Json::from(MakeOfferRes {
-                answer,
-            }))
+            Ok(Json::from(MakeOfferRes { answer }))
         }
         None => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }

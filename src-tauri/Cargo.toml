@@ -28,7 +28,7 @@ tokio-util = { version = "0.7.18", features = ["io"] }
 uuid = { version = "1.23.0", features = ["v4"] }
 tower-http = { version = "0.6.8", features = ["cors", "trace"] }
 local-ip-address = "0.6.11"
-walkdir = "2.5.0"
+walkdir = "3"
 socketioxide = "0.18.3"
 reqwest = { version = "0.11", default-features = false, features = ["rustls-tls", "json", "stream"] }
 async-stream = "0.3.6"

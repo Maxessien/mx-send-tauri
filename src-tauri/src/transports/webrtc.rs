@@ -36,8 +36,14 @@ pub struct PeerConnHandler {
 }
 
 impl PeerConnHandler {
-    pub async fn emit_state_update(&self, transfer_id: String, new_state: TransferState) {
-        let _ = self.app_handle.emit(
+    pub async fn emit_state_update(
+        transfer_id: String,
+        new_state: TransferState,
+        is_external: bool,
+        app_handle: AppHandle,
+        channel: Arc<dyn DataChannel>,
+    ) {
+        let _ = app_handle.emit(
             "transferUpdate",
             TransferUpdate {
                 state: new_state.clone(),
@@ -45,7 +51,7 @@ impl PeerConnHandler {
             },
         );
 
-        if let Some(channel) = &self.comm_data_channel.read().await.as_ref()
+        if !is_external
             && let Ok(parsed) =
                 serde_json::to_string(&CommMessage::TransferStateUpdate(TransferUpdate {
                     state: new_state,
@@ -99,6 +105,7 @@ impl PeerConnectionEventHandler for PeerConnHandler {
             }
             RTCPeerConnectionState::Closed => write_lock.is_connected = false,
             RTCPeerConnectionState::Failed => {
+                write_lock.is_connected = false
                 // Implement ICE restart
             }
             _ => {}
@@ -106,76 +113,109 @@ impl PeerConnectionEventHandler for PeerConnHandler {
     }
     async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
         let label = data_channel.label().await.unwrap_or("Unkwown".to_string());
+        let app_handle_clone = self.app_handle.clone();
+        let data_channel_clone = data_channel.clone();
+        let comm_data_channel_clone = match self.comm_data_channel.read().await.as_ref() {
+            Some(ch) => Some(ch.clone()),
+            None => None,
+        };
+
         if label.starts_with("Transfer") {
-            let cancelled_state = self.app_handle.state::<RwLock<CancelledTransfers>>();
-            if let Some(transfer_info) = label.strip_prefix("Transfer")
-                && let Ok(parsed) = serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
-                && cancelled_state
-                    .read()
-                    .await
-                    .0
-                    .get(&parsed.transfer_id)
-                    .is_none()
-                && let Ok(dir) = get_save_dir(&self.app_handle).await
-                && let sanitized_name = sanitize_filename(&parsed.file_name)
-                && let file_path_tmp = dir
-                    .join(get_file_type(&sanitized_name))
-                    .join(&sanitized_name)
-                && let file_path =
-                    handle_duplicate_path(&file_path_tmp).unwrap_or(file_path_tmp.clone())
-                && let Ok(mut file) = File::create(&file_path).await
-            {
-                let mut recieved: usize = 0;
-                let mut timer = Instant::now();
+            tokio::spawn(async move {
+                let cancelled_state = app_handle_clone.state::<RwLock<CancelledTransfers>>();
+                if let Some(transfer_info) = label.strip_prefix("Transfer")
+                    && let Ok(parsed) =
+                        serde_json::from_str::<TransferDataChannelInfo>(transfer_info)
+                    && cancelled_state
+                        .read()
+                        .await
+                        .0
+                        .get(&parsed.transfer_id)
+                        .is_none()
+                    && let sanitized_name = sanitize_filename(&parsed.file_name)
+                    && let Ok(dir) =
+                        get_save_dir(&app_handle_clone, Some(get_file_type(&sanitized_name))).await
+                    && let file_path_tmp = dir.join(&sanitized_name)
+                    && let file_path =
+                        handle_duplicate_path(&file_path_tmp).unwrap_or(file_path_tmp.clone())
+                    && let Ok(mut file) = File::create(&file_path).await
+                {
+                    let mut recieved: u64 = 0;
+                    let mut timer = Instant::now();
 
-                let mut file_download = async || {
-                    while let Some(data) = data_channel.poll().await {
-                        run_pause_loop(&self.app_handle, &parsed.transfer_id).await;
+                    let mut file_download = async || {
+                        while let Some(data) = data_channel_clone.poll().await {
+                            run_pause_loop(&app_handle_clone, &parsed.transfer_id).await;
 
-                        if let OnMessage(bytes) = data
-                            && let Ok(_) = file.write_all(&bytes.data).await
-                        {
-                            recieved += bytes.data.len();
-                            if timer.elapsed() > Duration::from_millis(700) {
-                                let _ = self.app_handle.emit(
-                                    "progress",
-                                    Progress {
-                                        curr: recieved,
-                                        id: parsed.transfer_id.clone(),
-                                        total: parsed.file_size,
-                                    },
-                                );
-                                timer = Instant::now();
-                            }
+                            if let OnMessage(bytes) = data
+                                && let Ok(_) = file.write_all(&bytes.data).await
+                            {
+                                recieved += bytes.data.len() as u64;
+                                if timer.elapsed() > Duration::from_millis(700) {
+                                    let _ = app_handle_clone.emit(
+                                        "progress",
+                                        Progress {
+                                            curr: recieved,
+                                            id: parsed.transfer_id.clone(),
+                                            total: parsed.file_size,
+                                        },
+                                    );
+                                    timer = Instant::now();
+                                }
+                            };
+                        }
+                    };
+
+                    tokio::select! {
+                        _ = (async || {
+                                while let None = cancelled_state.read().await.0.get(&parsed.transfer_id) {
+                                    time::sleep(Duration::from_millis(200)).await;
+                                }
+                            })() => {},
+                        _ = file_download() => {}
+                    };
+
+                    // Delete partial file writes
+                    if recieved < parsed.file_size {
+                        let _ = remove_file(file_path).await;
+                        if let Some(channel) = comm_data_channel_clone {
+                            PeerConnHandler::emit_state_update(
+                                parsed.transfer_id,
+                                TransferState::Error,
+                                false,
+                                app_handle_clone,
+                                channel,
+                            )
+                            .await;
                         };
+                        return ();
                     }
-                };
 
-                tokio::select! {
-                    _ = (async || {
-                            while let None = cancelled_state.read().await.0.get(&parsed.transfer_id) {
-                                time::sleep(Duration::from_millis(200)).await;
-                            }
-                        })() => {},
-                    _ = file_download() => {}
-                };
+                    if let Err(_) = file.flush().await {
+                        if let Some(channel) = comm_data_channel_clone {
+                            PeerConnHandler::emit_state_update(
+                                parsed.transfer_id.clone(),
+                                TransferState::Error,
+                                false,
+                                app_handle_clone.clone(),
+                                channel,
+                            )
+                            .await;
+                        };
+                    };
 
-                // Delete partial file writes
-                if recieved < parsed.file_size {
-                    let _ = remove_file(file_path).await;
-                    self.emit_state_update(parsed.transfer_id, TransferState::Error)
-                        .await;
-                    return ();
+                    let _ = app_handle_clone.emit(
+                        "transferUpdate",
+                        TransferUpdate {
+                            state: TransferState::Finished,
+                            transfer_id: parsed.transfer_id,
+                        },
+                    );
+                } else {
+                    // Close data channel if necessary parameters cannot be processed
+                    let _ = data_channel_clone.close().await;
                 }
-
-                if let Err(_) = file.flush().await {
-                    self.emit_state_update(parsed.transfer_id, TransferState::Error)
-                        .await;
-                };
-            } else {
-                // Close data channel if necessary parameters cannot be processed
-                let _ = data_channel.close().await;
-            }
+            });
         } else if label == "Communication" {
             let mut write_lock = self.comm_data_channel.write().await;
             *write_lock = Some(data_channel.clone());
@@ -227,7 +267,7 @@ impl WebRTCInterface {
         }
 
         let _ = self.peer_conn.close().await;
-        
+
         // Reset Communication Data Channel
         self.handler = Arc::new(PeerConnHandler {
             conn_state: RwLock::new(ConnectionState {

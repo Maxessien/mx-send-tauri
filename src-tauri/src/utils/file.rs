@@ -47,8 +47,9 @@ pub fn get_file_type(file_or_ext: &str) -> &'static str {
         .extension()
         .unwrap_or(&OsString::from(file_or_ext))
         .to_string_lossy()
-        .to_string();
-    
+        .to_string()
+        .to_lowercase();
+
     if IMAGE_EXTS.contains(&extension.as_str()) {
         "image"
     } else if VIDEO_EXTS.contains(&extension.as_str()) {
@@ -110,13 +111,20 @@ pub async fn get_save_dir(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_os = "android"))]
-pub async fn get_save_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub async fn get_save_dir(
+    app: &tauri::AppHandle,
+    sub_dir: Option<&str>,
+) -> Result<PathBuf, String> {
     let path = match app.path().home_dir() {
         Ok(buf) => buf,
         Err(_) => return Err("Failed to get home dir".to_string()),
     };
 
-    let full_path = path.join("MxSend");
+    let full_path = match sub_dir {
+        Some(sub) => path.join("MxSend").join(sub),
+        None => path.join("MxSend"),
+    };
+
     if full_path.exists() {
         return Ok(full_path);
     } else {

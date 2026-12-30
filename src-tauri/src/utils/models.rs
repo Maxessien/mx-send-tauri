@@ -1,4 +1,4 @@
-use std::{collections::{HashMap}, path::PathBuf, time::SystemTime};
+use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -9,7 +9,7 @@ pub struct SessionId(pub Uuid);
 pub struct Server {
     pub is_active: bool,
     pub ip_addr: Option<String>,
-    pub port: Option<String>
+    pub port: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -44,7 +44,7 @@ pub struct FileRes {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct TransferUpdate {
     pub state: TransferState,
-    pub transfer_id: String
+    pub transfer_id: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -62,7 +62,7 @@ pub enum TransferState {
     Finished,
     Error,
     Paused,
-    Cancelled
+    Cancelled,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -71,21 +71,21 @@ pub struct NewTransfer {
     pub file_name: String,
     pub file_size: u64,
     pub state: TransferState,
-    pub is_incoming: bool
+    pub is_incoming: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct TransferDataChannelInfo {
     pub transfer_id: String,
     pub file_name: String,
-    pub file_size: usize,
+    pub file_size: u64,
 }
 
 #[derive(Serialize, Clone)]
 pub struct Progress {
     pub id: String,
-    pub curr: usize,
-    pub total: usize,
+    pub curr: u64,
+    pub total: u64,
 }
 
 #[derive(Serialize)]
@@ -122,7 +122,7 @@ pub struct MakeOfferRes {
 pub enum ConnectionRole {
     Sender,
     Reciever,
-    Nil
+    Nil,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -138,13 +138,13 @@ pub struct PausedTransfers(pub HashMap<String, bool>);
 pub struct CancelledTransfers(pub HashMap<String, bool>);
 
 impl PausedTransfers {
-    pub fn new()-> Self {
+    pub fn new() -> Self {
         PausedTransfers(HashMap::new())
     }
 }
 
 impl CancelledTransfers {
-    pub fn new()-> Self {
+    pub fn new() -> Self {
         CancelledTransfers(HashMap::new())
     }
 }
