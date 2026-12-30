@@ -10,7 +10,6 @@ use axum_server::Handle;
 use futures_util::lock::Mutex;
 use std::net::TcpListener;
 use tauri::{AppHandle, Manager};
-use tokio_util::sync::CancellationToken;
 use tower_http::cors::CorsLayer;
 
 use crate::transports::handler::{make_offer, verify_session_id};
@@ -34,14 +33,12 @@ fn get_available_listener() -> Result<(TcpListener, String), String> {
 
 pub async fn create_server(app_handle: AppHandle) -> Result<String, String> {
     let (listener, port) = get_available_listener()?;
-    let has_started_signal = CancellationToken::new();
-    let signal_clone = has_started_signal.clone();
+    let handle = Handle::new();
+    let app_handle_clone = app_handle.clone();
+
+    let handle_clone = handle.clone();
 
     tauri::async_runtime::spawn(async move {
-        let handle = Handle::new();
-        let app_clone = app_handle.clone();
-        let state = app_clone.state::<Mutex<Option<Handle<SocketAddr>>>>();
-
         let cors = CorsLayer::new()
             .allow_methods([Method::POST])
             .allow_headers([AUTHORIZATION]);
@@ -49,28 +46,36 @@ pub async fn create_server(app_handle: AppHandle) -> Result<String, String> {
         let app = Router::new()
             .route("/offer", post(make_offer))
             .route_layer(middleware::from_fn_with_state(
-                app_handle.clone(),
+                app_handle_clone.clone(),
                 verify_session_id,
             ))
             .layer(cors)
-            .with_state(app_handle);
+            .with_state(app_handle_clone);
 
-        if let Ok(server) = axum_server::from_tcp(listener)
-            && let Ok(_) = server
-                .handle(handle.clone())
+        if let Ok(server) = axum_server::from_tcp(listener) {
+            let _ = server
+                .handle(handle_clone)
                 .serve(app.into_make_service())
-                .await
-        {
+                .await;
+        }
+    });
+
+    let handle_clone = handle.clone();
+
+    let check = async || {
+        while let None = handle_clone.listening().await {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    };
+
+    let state = app_handle.state::<Mutex<Option<Handle<SocketAddr>>>>();
+
+    tokio::select! {
+        _ = check() => {
             {
                 let mut val = state.lock().await;
                 *val = Some(handle);
             }
-            signal_clone.cancel();
-        };
-    });
-
-    tokio::select! {
-        _ = has_started_signal.cancelled() => {
             Ok(port)
         },
         _ = tokio::time::sleep(Duration::from_secs(45)) => {

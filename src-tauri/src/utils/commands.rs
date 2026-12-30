@@ -125,6 +125,9 @@ pub async fn connect_to_server(
             )
             .await
             .map_err(|_| "Couldn't create communication channel".to_string())?;
+
+        PeerConnHandler::wait_for_channel(&comm_channel).await?;
+
         let mut comm_lock = webrtc_interface.handler.comm_data_channel.write().await;
         *comm_lock = Some(comm_channel.clone());
         drop(comm_lock);
@@ -329,9 +332,9 @@ pub async fn pause_transfer(app: tauri::AppHandle, id: String, is_external: bool
     let mut paused = true;
     if let Some(_) = cancel.0.get(&id) {
         cancel.0.remove(&id);
+        paused = false
     } else {
         cancel.0.insert(id.clone(), is_external);
-        paused = false;
     }
 
     let state = app.state::<RwLock<Option<WebRTCInterface>>>();
@@ -486,6 +489,9 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
             )
             .await
             .map_err(|_| String::from("Failed to create communication data channel"))?;
+
+        PeerConnHandler::wait_for_channel(&comm_data_channel).await?;
+
         comm_channel = comm_data_channel.clone();
 
         let mut inn_lock = write_lock.handler.comm_data_channel.write().await;
@@ -545,7 +551,10 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
         .create_data_channel(&label_name, None)
         .await
     {
-        Ok(ch) => ch,
+        Ok(ch) => {
+            PeerConnHandler::wait_for_channel(&ch).await?;
+            ch
+        }
         Err(_) => {
             let channel = comm_channel.clone();
             let app_handle = app.clone();
@@ -558,6 +567,7 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
                     app_handle,
                     channel,
                 )
+                .await
             });
 
             return Err("Failed to create transfer channel".to_string());

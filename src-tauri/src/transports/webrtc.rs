@@ -8,7 +8,10 @@ use tokio::{
     time::{self, Instant},
 };
 use webrtc::{
-    data_channel::{DataChannel, DataChannelEvent::OnMessage},
+    data_channel::{
+        DataChannel,
+        DataChannelEvent::{self, OnMessage},
+    },
     error::Error,
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
@@ -60,6 +63,21 @@ impl PeerConnHandler {
         {
             let _ = channel.send_text(&parsed).await;
         };
+    }
+
+    pub async fn wait_for_channel(comm_channel: &Arc<dyn DataChannel>) -> Result<(), String> {
+        while let Some(ev) = comm_channel.poll().await {
+            match ev {
+                DataChannelEvent::OnOpen => {
+                    break;
+                }
+                _ => {
+                    return Err("Failed to open channel".to_string());
+                }
+            }
+        }
+
+        Ok(())
     }
 
     pub async fn poll_comm_channel(&self, data_channel: Arc<dyn DataChannel>) {
