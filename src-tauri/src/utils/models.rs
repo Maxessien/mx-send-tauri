@@ -55,7 +55,7 @@ pub enum CommMessage {
     NewTransferMsg(NewTransfer),
 }
 
-#[derive(Deserialize, Clone, Serialize)]
+#[derive(Deserialize, Clone, Serialize, PartialEq, Eq)]
 pub enum TransferState {
     Active,
     Pending,

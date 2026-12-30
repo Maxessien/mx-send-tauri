@@ -115,8 +115,12 @@ pub async fn connect_to_server(
         },
     );
 
+    let comm_channel;
+    let req_body;
+    let answer;
+
     if let Some(webrtc_interface) = webrtc_write_lock.as_ref() {
-        let comm_channel = webrtc_interface
+        comm_channel = webrtc_interface
             .peer_conn
             .create_data_channel(
                 "Communication",
@@ -131,12 +135,6 @@ pub async fn connect_to_server(
         let mut comm_lock = webrtc_interface.handler.comm_data_channel.write().await;
         *comm_lock = Some(comm_channel.clone());
         drop(comm_lock);
-
-        let mut headers = HeaderMap::new();
-        let auth_vlue =
-            HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
-                .map_err(|_| "Failed to create header value")?;
-        headers.insert(AUTHORIZATION, auth_vlue);
 
         let offer = webrtc_interface
             .peer_conn
@@ -158,24 +156,34 @@ pub async fn connect_to_server(
             }
         };
 
-        let req_body = MakeOfferReq { offer };
+        req_body = MakeOfferReq { offer };
+    } else {
+        return Err("Failed to connect to server".to_string());
+    };
 
-        let answer = Client::new()
-            .post(format!(
-                "http://{}:{}/offer",
-                connect_info.ip_address, connect_info.port
-            ))
-            .timeout(Duration::from_mins(5))
-            .headers(headers)
-            .json(&req_body)
-            .send()
-            .await
-            .map_err(|_| "Failed to make offer".to_string())?
-            .json::<MakeOfferRes>()
-            .await
-            .map_err(|_| "Failed to parse offer response".to_string())?
-            .answer;
+    let mut headers = HeaderMap::new();
+    let auth_vlue =
+        HeaderValue::from_str(&format!("Bearer {}", &connect_info.session_id.to_string()))
+            .map_err(|_| "Failed to create header value")?;
+    headers.insert(AUTHORIZATION, auth_vlue);
 
+    answer = Client::new()
+        .post(format!(
+            "http://{}:{}/offer",
+            connect_info.ip_address, connect_info.port
+        ))
+        .timeout(Duration::from_mins(5))
+        .headers(headers)
+        .json(&req_body)
+        .send()
+        .await
+        .map_err(|_| "Failed to make offer".to_string())?
+        .json::<MakeOfferRes>()
+        .await
+        .map_err(|_| "Failed to parse offer response".to_string())?
+        .answer;
+
+    if let Some(webrtc_interface) = webrtc_write_lock.as_ref() {
         webrtc_interface
             .peer_conn
             .set_remote_description(answer)
@@ -188,9 +196,10 @@ pub async fn connect_to_server(
             .handler
             .poll_comm_channel(comm_channel)
             .await;
-    };
-
-    Ok(())
+        Ok(())
+    } else {
+        return Err("Failed to connect".to_string());
+    }
 }
 
 #[tauri::command]

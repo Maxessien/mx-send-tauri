@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     fs::{File, remove_file},
     io::AsyncWriteExt,
-    sync::RwLock,
+    sync::{Mutex, RwLock},
     time::{self, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -59,10 +59,15 @@ impl PeerConnHandler {
         if !is_external
             && let Ok(parsed) =
                 serde_json::to_string(&CommMessage::TransferStateUpdate(TransferUpdate {
-                    state: new_state,
-                    transfer_id: transfer_id,
+                    state: new_state.clone(),
+                    transfer_id: transfer_id.clone(),
                 }))
         {
+            if (new_state == TransferState::Cancelled || new_state == TransferState::Paused)
+                && let Ok(event) = serde_json::to_string(&CommMessage::CancelEvent(transfer_id))
+            {
+                let _ = channel.send_text(&event).await;
+            }
             let _ = channel.send_text(&parsed).await;
         };
     }
@@ -209,11 +214,16 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                         }
                     };
 
+                    let incomplete_state = Arc::new(Mutex::new(TransferState::Error));
+                    let inc_state_clone = incomplete_state.clone();
+
                     tokio::select! {
                         _ = (async || {
                                 while let None = cancelled_state.read().await.0.get(&parsed.transfer_id) {
                                     time::sleep(Duration::from_millis(200)).await;
                                 }
+                                let mut lock = inc_state_clone.lock().await;
+                                *lock = TransferState::Cancelled;
                             })() => {},
                         _ = file_download() => {}
                     };
@@ -221,10 +231,11 @@ impl PeerConnectionEventHandler for PeerConnHandler {
                     // Delete partial file writes
                     if recieved < parsed.file_size {
                         let _ = remove_file(file_path).await;
+                        let state = incomplete_state.lock().await.clone();
                         if let Some(channel) = comm_data_channel_clone {
                             PeerConnHandler::emit_state_update(
                                 parsed.transfer_id,
-                                TransferState::Error,
+                                state,
                                 false,
                                 app_handle_clone,
                                 channel,
