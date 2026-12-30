@@ -62,6 +62,7 @@ pub enum TransferState {
     Finished,
     Error,
     Paused,
+    Resume,
     Cancelled,
 }
 

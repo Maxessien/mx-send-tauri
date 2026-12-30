@@ -372,7 +372,7 @@ pub async fn pause_transfer(app: tauri::AppHandle, id: String, is_external: bool
         let new_state = if paused {
             TransferState::Paused
         } else {
-            TransferState::Active
+            TransferState::Resume
         };
 
         tokio::spawn(async move {
@@ -581,7 +581,23 @@ pub async fn send_file(app: AppHandle, file_info: FileRes) -> Result<(), String>
         .await
     {
         Ok(ch) => {
-            PeerConnHandler::wait_for_channel(&ch).await?;
+            if let Err(e) = PeerConnHandler::wait_for_channel(&ch).await {
+                let channel = comm_channel.clone();
+                let app_handle = app.clone();
+
+                tokio::spawn(async move {
+                    PeerConnHandler::emit_state_update(
+                        new_transfer.transfer_id,
+                        TransferState::Error,
+                        false,
+                        app_handle,
+                        channel,
+                    )
+                    .await
+                });
+
+                return Err(e);
+            };
             ch
         }
         Err(_) => {

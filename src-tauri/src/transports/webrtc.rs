@@ -51,7 +51,11 @@ impl PeerConnHandler {
         let _ = app_handle.emit(
             "transferUpdate",
             TransferUpdate {
-                state: new_state.clone(),
+                state: if new_state == TransferState::Resume {
+                    TransferState::Active
+                } else {
+                    new_state.clone()
+                },
                 transfer_id: transfer_id.clone(),
             },
         );
@@ -63,7 +67,9 @@ impl PeerConnHandler {
                     transfer_id: transfer_id.clone(),
                 }))
         {
-            if (new_state == TransferState::Cancelled || new_state == TransferState::Paused)
+            if (new_state == TransferState::Cancelled
+                || new_state == TransferState::Resume
+                || new_state == TransferState::Paused)
                 && let Ok(event) = serde_json::to_string(
                     &(if new_state == TransferState::Cancelled {
                         CommMessage::CancelEvent(transfer_id)
